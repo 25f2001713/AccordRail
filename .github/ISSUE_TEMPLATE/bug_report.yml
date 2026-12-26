@@ -1,0 +1,22 @@
+name: Bug report
+description: Report incorrect or unexpected AccordRail behaviour
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Include the result you expected and the result you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      placeholder: Numbered steps, request details, and relevant environment.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context and logs
+      description: Remove credentials, personal data, and commercial documents.

@@ -1,0 +1,67 @@
+SHELL := /bin/bash
+.DEFAULT_GOAL := help
+
+GO_FILES := $(shell find services internal migrations -type f -name '*.go' -print)
+DATABASE_URL ?= postgres://accordrail:accordrail-local-only@localhost:5432/accordrail?sslmode=disable
+export DATABASE_URL
+
+.PHONY: help dev build test gofmt gofmt-check vet lint check frontend-install frontend-dev frontend-lint frontend-typecheck frontend-build frontend-check db-up db-down migrate-up migrate-down compose-config
+
+help: ## Show available developer commands
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+dev: ## Start API, worker, and web development servers together
+	./scripts/dev.sh
+
+build: ## Build API and worker binaries into bin/
+	@mkdir -p bin
+	go build -o bin/accordrail-api ./services/api
+	go build -o bin/accordrail-worker ./services/worker
+
+test: ## Run Go tests
+	go test ./...
+
+gofmt: ## Format all Go source files
+	gofmt -w $(GO_FILES)
+
+gofmt-check: ## Check Go formatting without changing files
+	@test -z "$$(gofmt -l $(GO_FILES))" || { gofmt -l $(GO_FILES); exit 1; }
+
+vet: ## Run go vet
+	go vet ./...
+
+lint: gofmt-check vet ## Run available Go lint checks
+
+check: gofmt-check test vet ## Run backend formatting, test, and vet checks
+
+frontend-install: ## Install frontend dependencies from package.json
+	cd apps/web && npm install
+
+frontend-dev: ## Run the Next.js development server
+	cd apps/web && npm run dev
+
+frontend-lint: ## Run ESLint for the web app
+	cd apps/web && npm run lint
+
+frontend-typecheck: ## Run the TypeScript compiler without emitting files
+	cd apps/web && npm run typecheck
+
+frontend-build: ## Build the web app for production
+	cd apps/web && npm run build
+
+frontend-check: frontend-lint frontend-typecheck frontend-build ## Run frontend lint, type, and production build checks
+
+db-up: ## Start local PostgreSQL and MinIO
+	docker compose up -d postgres minio
+
+db-down: ## Stop local PostgreSQL and MinIO (keeps volumes)
+	docker compose stop postgres minio
+
+migrate-up: ## Apply pending SQL migrations to DATABASE_URL
+	go run ./services/migrate up
+
+migrate-down: ## Roll back the latest SQL migration
+	go run ./services/migrate down
+
+compose-config: ## Validate and print the resolved Compose configuration
+	docker compose config -q

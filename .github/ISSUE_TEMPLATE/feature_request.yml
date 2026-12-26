@@ -1,0 +1,20 @@
+name: Feature request
+description: Propose a product or platform capability
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem and users affected
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired outcome
+      description: Explain the commercial workflow or engineering result.
+    validations:
+      required: true
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Invariants, risks, and alternatives
