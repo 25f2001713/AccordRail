@@ -1,5 +1,7 @@
 # AccordRail
 
+[![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 AccordRail is API-first commercial transaction infrastructure. It connects the terms in business agreements to obligations, execution events, evidence, reconciliation, exception resolution, and settlement handoff across independent organizations.
 
 It complements existing ERP, accounting, banking, logistics, and contract systems rather than replacing them.
@@ -324,4 +326,8 @@ For security vulnerabilities, **do not** open a public issue — see [SECURITY.m
 
 ## License
 
-No open-source license file has been added to this repository yet. Maintainers should select and publish a `LICENSE` file before accepting broad external contributions.
+AccordRail is licensed under the [Apache License 2.0](LICENSE).
+
+Under the terms of the Apache License 2.0, **commercial use, modification, distribution, and private use** are permitted, subject to the license conditions (including preserving license and attribution notices and providing no warranty or liability). Please refer to the [`LICENSE`](LICENSE) file for the complete, binding terms.
+
+Third-party dependencies remain subject to their own respective licenses.
