@@ -4,6 +4,8 @@ The web application lives in `apps/web/` and uses **Next.js 16 App Router**, **R
 
 It provides both a public product landing page (`/`) and an interactive **Demo Workspace** operations console (`/console/*`) demonstrating AccordRail's intended commercial transaction lifecycle using fictional client-side data.
 
+**Live prototype (Demo Mode):** [https://accordrael.vercel.app/](https://accordrael.vercel.app/)
+
 ## Local development
 
 ```sh
@@ -66,3 +68,16 @@ No running Go backend, PostgreSQL database, or MinIO instance is required for th
 make frontend-check         # ESLint, TypeScript typecheck, Next.js production build
 make frontend-format-check  # Prettier check
 ```
+
+## Updating screenshots
+
+Genuine screenshots displayed in the root `README.md` live under `docs/assets/screenshots/`:
+
+- `landing-page.png` — `/` (`1440×1000`, light mode)
+- `dashboard.png` — `/console` (`1440×1000`, light mode)
+- `dashboard-dark.png` — `/console` (`1440×1000`, dark mode)
+- `transaction-detail.png` — `/console/transactions/txn_001` (`1440×1000`, light mode)
+- `reconciliation.png` — `/console/reconciliation` (`1440×1000`, light mode)
+- `mobile-dashboard.png` — `/console` (`390×844`, mobile viewport)
+
+When the interface changes materially, re-capture directly from the live Vercel deployment (after fonts and Recharts SVGs finish rendering) using headless Chromium/Playwright or browser screenshot tooling. Keep images crisp and reasonably sized, avoid dev overlays or credentials, and update alt text if views change.
