@@ -45,8 +45,9 @@ Only the capabilities below exist in the repository today:
 - **SQL migration tool (`services/migrate/`, `migrations/`):**
   - Embedded ordered `.up.sql` / `.down.sql` runner with transactional application and `accordrail_schema_migrations` ledger.
   - Foundation marker migration (`0001_platform_metadata`).
-- **Next.js web shell (`apps/web/`):**
-  - App Router + TypeScript landing shell presenting the 7-stage transaction lifecycle with zero fabricated data or metrics.
+- **Next.js web prototype (`apps/web/`):**
+  - Public product landing page (`/`) and interactive **Demo Workspace** console (`/console/*`) covering agreements, obligations, transactions, execution events, evidence, reconciliation, settlement, counterparties, integrations/API catalog, and settings.
+  - Uses fictional client-side demo data (clearly labeled) with light/dark themes, Recharts visualizations, and standalone Vercel deployment readiness. No backend database is required to preview the frontend prototype.
 - **Local infrastructure & CI:**
   - Docker Compose configuration (`compose.yaml`) for PostgreSQL 17 and MinIO (local S3-compatible object storage).
   - GitHub Actions workflows for backend checks, frontend checks, `govulncheck`, and `npm audit`, plus Dependabot configuration.
