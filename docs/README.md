@@ -2,6 +2,9 @@
 
 Index of product, architecture, decision, and contributor documentation for AccordRail.
 
+- **Live Demo (Demo Mode):** [https://accordrael.vercel.app/](https://accordrael.vercel.app/)
+- **Interactive Console:** [https://accordrael.vercel.app/console](https://accordrael.vercel.app/console)
+
 ## Sections
 
 - **Product (`product/`)**
@@ -32,6 +35,8 @@ Index of product, architecture, decision, and contributor documentation for Acco
   - [Repository operations](development/repository-operations.md)
 - **API (`api/`)**
   - Reserved for upcoming API contract specifications (no business endpoints implemented yet).
+- **Product screenshots (`assets/screenshots/`)**
+  - Genuine screenshots captured from the deployed prototype for [README.md](../README.md). See [frontend development](development/frontend.md#updating-screenshots) for capture conventions.
 
 ## Governance and licensing
 
