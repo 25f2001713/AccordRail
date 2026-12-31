@@ -1,18 +1,28 @@
 import type { Metadata } from "next";
+import { ToastContainer } from "@/components/ui";
+import { DemoStoreProvider } from "@/lib/store";
+import { ThemeProvider } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AccordRail — Commercial transaction infrastructure",
+  title: "AccordRail — Commercial Transaction Infrastructure",
   description:
-    "Connect commercial agreements with execution, evidence, reconciliation, and settlement handoff.",
+    "Interactive frontend prototype demonstrating how AccordRail connects commercial agreements to obligations, execution events, evidence, reconciliation, and settlement handoff.",
 };
 
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
-      <body>{children}</body>
+    <html lang="en" suppressHydrationWarning>
+      <body>
+        <ThemeProvider>
+          <DemoStoreProvider>
+            {children}
+            <ToastContainer />
+          </DemoStoreProvider>
+        </ThemeProvider>
+      </body>
     </html>
   );
 }
