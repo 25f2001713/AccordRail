@@ -172,3 +172,11 @@ Never claim a check passed unless you actually ran it and observed it succeed.
 - Check existing documentation under `docs/` (`product/`, `architecture/`, `decisions/`, `development/`).
 - Ask questions in a comment on the relevant GitHub issue.
 - For security vulnerabilities, never open a public issue — follow [SECURITY.md](SECURITY.md).
+
+---
+
+## Licensing
+
+AccordRail is licensed under the [Apache License 2.0](LICENSE). By submitting a contribution to this repository, you agree that your contribution will be licensed under the Apache License 2.0 in accordance with Section 5 of the [`LICENSE`](LICENSE) file, unless you explicitly state otherwise in writing.
+
+Do not submit code, documentation, or assets whose license is incompatible with the Apache License 2.0, and preserve existing third-party attribution and license notices when applicable.
