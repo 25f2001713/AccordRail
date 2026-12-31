@@ -1,0 +1,60 @@
+name: Task
+description: Track a bounded implementation, testing, documentation, or maintenance task
+labels: ["help wanted"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template for scoped engineering, testing, documentation, infrastructure, or contributor-ready tasks.
+  - type: dropdown
+    id: difficulty
+    attributes:
+      label: Difficulty
+      options:
+        - Easy
+        - Medium
+        - Hard
+    validations:
+      required: true
+  - type: input
+    id: effort
+    attributes:
+      label: Estimated effort
+      placeholder: e.g. 2–4 hours, 1–2 days
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem statement and context
+      description: Explain what needs to be done and why it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: approach
+    attributes:
+      label: Proposed technical approach and scope
+      description: Outline the files, boundaries, and design expectations.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      value: |
+        - [ ] 
+        - [ ] 
+    validations:
+      required: true
+  - type: textarea
+    id: testing
+    attributes:
+      label: Testing and verification requirements
+      placeholder: List unit/integration tests and make/npm commands expected to pass.
+    validations:
+      required: true
+  - type: textarea
+    id: guidance
+    attributes:
+      label: Contributor guidance
+      description: Point newcomers to the exact files, docs, and ADRs to read first.

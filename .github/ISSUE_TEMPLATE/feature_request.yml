@@ -1,20 +1,53 @@
 name: Feature request
-description: Propose a product or platform capability
+description: Propose a product, API, or platform capability
+title: "feat: "
+labels: ["enhancement"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Before proposing a large feature, check [`docs/product/product-brief.md`](../../docs/product/product-brief.md) and [`docs/architecture/domain-model.md`](../../docs/architecture/domain-model.md) to verify it fits AccordRail's scope and invariants.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Primary area
+      options:
+        - Backend / domain
+        - API contract
+        - Database / migrations
+        - Frontend (apps/web)
+        - Integration / external adapter
+        - Developer experience / tooling
+    validations:
+      required: true
   - type: textarea
     id: problem
     attributes:
-      label: Problem and users affected
+      label: Problem statement and context
+      description: What problem does this solve, and who is affected?
     validations:
       required: true
   - type: textarea
     id: outcome
     attributes:
-      label: Desired outcome
-      description: Explain the commercial workflow or engineering result.
+      label: Proposed solution and desired outcome
+      description: Describe the workflow, API behavior, or user experience you envision.
     validations:
       required: true
   - type: textarea
-    id: constraints
+    id: invariants
     attributes:
-      label: Invariants, risks, and alternatives
+      label: Invariants, security, and tenant isolation
+      description: How does this affect organization boundaries, auditability, historical records, money precision, or idempotency?
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Suggested acceptance criteria
+      value: |
+        - [ ] 
+        - [ ] 
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered (optional)
+      description: Note simpler designs or why existing mechanisms are insufficient.
