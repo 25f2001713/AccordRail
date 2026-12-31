@@ -1,1 +1,11 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Contributing guide
+    url: https://github.com/Raizeo/AccordRail/blob/main/CONTRIBUTING.md
+    about: Setup instructions, branch naming, commit conventions, and SWoC 2027 guidance.
+  - name: Security policy
+    url: https://github.com/Raizeo/AccordRail/blob/main/SECURITY.md
+    about: Report security vulnerabilities privately — never in a public issue.
+  - name: Architecture & domain docs
+    url: https://github.com/Raizeo/AccordRail/tree/main/docs
+    about: Product brief, domain model, ADRs, and development guides.

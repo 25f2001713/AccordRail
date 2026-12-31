@@ -5,7 +5,7 @@ GO_FILES := $(shell find services internal migrations -type f -name '*.go' -prin
 DATABASE_URL ?= postgres://accordrail:accordrail-local-only@localhost:5432/accordrail?sslmode=disable
 export DATABASE_URL
 
-.PHONY: help dev build test gofmt gofmt-check vet lint check frontend-install frontend-dev frontend-lint frontend-typecheck frontend-build frontend-check db-up db-down migrate-up migrate-down compose-config
+.PHONY: help dev build test gofmt gofmt-check vet lint check frontend-install frontend-dev frontend-lint frontend-typecheck frontend-format-check frontend-build frontend-check db-up db-down migrate-up migrate-down compose-config
 
 help: ## Show available developer commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -13,10 +13,11 @@ help: ## Show available developer commands
 dev: ## Start API, worker, and web development servers together
 	./scripts/dev.sh
 
-build: ## Build API and worker binaries into bin/
+build: ## Build API, worker, and migration binaries into bin/
 	@mkdir -p bin
 	go build -o bin/accordrail-api ./services/api
 	go build -o bin/accordrail-worker ./services/worker
+	go build -o bin/accordrail-migrate ./services/migrate
 
 test: ## Run Go tests
 	go test ./...
@@ -45,6 +46,9 @@ frontend-lint: ## Run ESLint for the web app
 
 frontend-typecheck: ## Run the TypeScript compiler without emitting files
 	cd apps/web && npm run typecheck
+
+frontend-format-check: ## Check frontend formatting with Prettier
+	cd apps/web && npm run format:check
 
 frontend-build: ## Build the web app for production
 	cd apps/web && npm run build

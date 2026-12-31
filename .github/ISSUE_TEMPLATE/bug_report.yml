@@ -1,22 +1,62 @@
 name: Bug report
-description: Report incorrect or unexpected AccordRail behaviour
+description: Report incorrect or unexpected AccordRail behavior
+title: "fix: "
+labels: ["bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! Please remove any credentials, tokens, personal data, or commercial documents before submitting.
+        For security vulnerabilities, do **not** open a public issue — follow [SECURITY.md](../../SECURITY.md).
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected area
+      options:
+        - Backend (Go API / worker / internal)
+        - Database / migrations
+        - Frontend (apps/web)
+        - Local setup / Docker Compose
+        - CI / GitHub workflows
+        - Documentation
+    validations:
+      required: true
   - type: textarea
     id: summary
     attributes:
       label: What happened?
-      description: Include the result you expected and the result you saw.
+      description: Describe the actual behavior and the behavior you expected.
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
       label: Steps to reproduce
-      placeholder: Numbered steps, request details, and relevant environment.
+      description: Provide minimal steps, commands, or requests to reproduce the issue.
+      placeholder: |
+        1. Run '...'
+        2. Call '...'
+        3. Observe error '...'
     validations:
       required: true
   - type: textarea
-    id: context
+    id: environment
     attributes:
-      label: Context and logs
-      description: Remove credentials, personal data, and commercial documents.
+      label: Environment
+      description: Include OS, Go version, Node version, Docker version, and commit SHA if known.
+      placeholder: |
+        - OS:
+        - Go:
+        - Node / npm:
+        - Commit / branch:
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or error output
+      description: Strip secrets, credentials, and sensitive commercial payloads.
+      render: shell
+  - type: textarea
+    id: proposed_fix
+    attributes:
+      label: Possible cause or fix (optional)
+      description: Share ideas or links to relevant files if you have investigated already.

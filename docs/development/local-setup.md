@@ -28,11 +28,11 @@ make dev
 
 The API serves `http://localhost:8080/healthz` and `/readyz`. The worker currently starts and waits without processing jobs. The web shell is at `http://localhost:3000`.
 
-For isolated processes, use `go run ./services/api`, `go run ./services/worker`, and `(cd apps/web && npm run dev)`. API and worker require `DATABASE_URL`; environment variables are loaded by the process environment, not by an implicit dotenv parser. Source `.env` in your shell if desired.
+For isolated processes, use `go run ./services/api`, `go run ./services/worker`, and `(cd apps/web && npm run dev)`. `make dev` runs `scripts/dev.sh`, which automatically loads `.env` when present. When starting Go executables directly, export `DATABASE_URL` in your shell or source `.env` first (`set -a && source .env && set +a`), because the Go binaries do not implicitly parse `.env` files.
 
 ## Useful commands
 
-Run `make help`. `make check` runs backend format, test, and vet checks. `make frontend-check` runs ESLint, TypeScript, and a production build. `make compose-config` validates Compose syntax. `make migrate-down` rolls back only the latest migration and requires its down file.
+Run `make help`. `make check` runs backend format, test, and vet checks. `make build` compiles API, worker, and migration binaries into `bin/`. `make frontend-check` runs ESLint, TypeScript, and a production build (`make frontend-format-check` runs Prettier). `make compose-config` validates Compose syntax. `make migrate-down` rolls back only the latest migration and requires its down file.
 
 ## Current boundaries
 

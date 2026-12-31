@@ -3,6 +3,7 @@ package migrations
 import (
 	"context"
 	"embed"
+	"errors"
 	"fmt"
 	"io/fs"
 	"sort"
@@ -15,16 +16,31 @@ import (
 //go:embed *.sql
 var files embed.FS
 
+func listUpMigrations(fsys fs.FS) ([]string, error) {
+	entries, err := fs.Glob(fsys, "*.up.sql")
+	if err != nil {
+		return nil, fmt.Errorf("list migrations: %w", err)
+	}
+	sort.Strings(entries)
+	return entries, nil
+}
+
+func downMigrationName(upName string) (string, error) {
+	if !strings.HasSuffix(upName, ".up.sql") {
+		return "", fmt.Errorf("invalid up migration filename %q", upName)
+	}
+	return strings.TrimSuffix(upName, ".up.sql") + ".down.sql", nil
+}
+
 // Up applies each unapplied, ordered SQL migration in its own transaction.
 func Up(ctx context.Context, pool *pgxpool.Pool) error {
 	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS accordrail_schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
-	entries, err := fs.Glob(files, "*.up.sql")
+	entries, err := listUpMigrations(files)
 	if err != nil {
-		return fmt.Errorf("list migrations: %w", err)
+		return err
 	}
-	sort.Strings(entries)
 	for _, name := range entries {
 		body, err := files.ReadFile(name)
 		if err != nil {
@@ -59,10 +75,15 @@ func Down(ctx context.Context, pool *pgxpool.Pool) error {
 	var version string
 	err := pool.QueryRow(ctx, `SELECT version FROM accordrail_schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version)
 	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errors.New("no applied migrations to roll back")
+		}
 		return fmt.Errorf("find latest migration: %w", err)
 	}
-	base := strings.TrimSuffix(version, ".up.sql")
-	downName := strings.TrimSuffix(base, ".sql") + ".down.sql"
+	downName, err := downMigrationName(version)
+	if err != nil {
+		return err
+	}
 	body, err := files.ReadFile(downName)
 	if err != nil {
 		return fmt.Errorf("migration %s has no down migration: %w", version, err)
