@@ -557,6 +557,17 @@ Examples:
 
 Discrepancies must be explicit records, not just warning messages.
 
+### 10.4 Rule set v1
+
+`internal/reconciliation` implements the first rule set as a pure function.
+
+- Quantities are whole units; money is an integer number of minor units with a currency code.
+- Rules run in a fixed order: currency, delivery, acceptance, invoiced quantity, unit price, invoice subtotal, invoice amount against the accepted quantity at the agreed price, invoice total.
+- `matched` means no differences. `partially_reconciled` means the only differences are delivery or acceptance shortfalls. Every other case is `discrepancy_detected`.
+- When the invoice currency differs from the agreement currency, prices and amounts are not compared across them.
+- Tax is checked only as subtotal plus tax equals total; no tax rate rule exists yet. Discounts, adjustments and dispatched quantity are not yet covered.
+- A run never approves a settlement.
+
 ## 11. Dispute Domain
 
 ### 11.1 Dispute
