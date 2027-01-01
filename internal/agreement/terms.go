@@ -5,75 +5,37 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/Raizeo/AccordRail/internal/platform/money"
 )
 
 var (
 	// ErrInvalidTerms indicates incomplete or inconsistent commercial terms.
 	ErrInvalidTerms = errors.New("invalid agreement terms")
-	// ErrInvalidCurrency indicates a currency code that is not three uppercase ASCII letters.
-	ErrInvalidCurrency = errors.New("invalid currency code")
 )
 
-// UnitPrice is a temporary package-local exact minor-unit value. It stores an
-// already-scaled integer amount and can be unified with platform/money once
-// that package is available on the main branch.
-type UnitPrice struct {
-	amountMinor  int64
-	currencyCode string
-}
-
-// NewUnitPrice creates an exact minor-unit price with an explicit currency code.
-func NewUnitPrice(amountMinor int64, currencyCode string) (UnitPrice, error) {
-	currencyCode = strings.TrimSpace(currencyCode)
-	if !validCurrencyCode(currencyCode) {
-		return UnitPrice{}, fmt.Errorf("%w: %q", ErrInvalidCurrency, currencyCode)
-	}
-	return UnitPrice{amountMinor: amountMinor, currencyCode: currencyCode}, nil
-}
-
-// AmountMinor returns the exact signed amount in minor units.
-func (p UnitPrice) AmountMinor() int64 {
-	return p.amountMinor
-}
-
-// CurrencyCode returns the explicit currency code associated with the price.
-func (p UnitPrice) CurrencyCode() string {
-	return p.currencyCode
-}
-
-func (p UnitPrice) valid() bool {
-	return validCurrencyCode(p.currencyCode)
-}
-
-func validCurrencyCode(code string) bool {
-	if len(code) != 3 {
-		return false
-	}
-	for i := 0; i < len(code); i++ {
-		if code[i] < 'A' || code[i] > 'Z' {
-			return false
-		}
-	}
-	return true
-}
-
 // LineItem describes one priced product or service in the agreement.
+// Unit prices must be non-negative; negative adjustments or credits are
+// modeled separately rather than as negative line-item prices.
 type LineItem struct {
 	lineID           string
 	description      string
 	quantity         int64
 	unit             string
-	unitPrice        UnitPrice
+	unitPrice        money.Money
 	deliveryDeadline time.Time
 }
 
 // NewLineItem validates and creates a commercial line item.
-func NewLineItem(lineID, description string, quantity int64, unit string, unitPrice UnitPrice, deliveryDeadline time.Time) (LineItem, error) {
+func NewLineItem(lineID, description string, quantity int64, unit string, unitPrice money.Money, deliveryDeadline time.Time) (LineItem, error) {
 	lineID = strings.TrimSpace(lineID)
 	description = strings.TrimSpace(description)
 	unit = strings.TrimSpace(unit)
-	if !unitPrice.valid() {
-		return LineItem{}, ErrInvalidCurrency
+	if !unitPrice.Currency().IsValid() {
+		return LineItem{}, money.ErrInvalidCurrency
+	}
+	if unitPrice.IsNegative() {
+		return LineItem{}, fmt.Errorf("%w: unit price cannot be negative", ErrInvalidTerms)
 	}
 	if lineID == "" || description == "" || unit == "" || quantity <= 0 {
 		return LineItem{}, ErrInvalidTerms
@@ -112,7 +74,7 @@ func (i LineItem) Unit() string {
 }
 
 // UnitPrice returns the line item's immutable exact price.
-func (i LineItem) UnitPrice() UnitPrice {
+func (i LineItem) UnitPrice() money.Money {
 	return i.unitPrice
 }
 
@@ -121,19 +83,20 @@ func (i LineItem) DeliveryDeadline() time.Time {
 	return i.deliveryDeadline
 }
 
-func (i LineItem) valid(currencyCode string) bool {
+func (i LineItem) valid(currency money.Currency) bool {
 	return strings.TrimSpace(i.lineID) != "" &&
 		strings.TrimSpace(i.description) != "" &&
 		strings.TrimSpace(i.unit) != "" &&
 		i.quantity > 0 &&
-		i.unitPrice.valid() &&
-		i.unitPrice.currencyCode == currencyCode &&
+		i.unitPrice.Currency().IsValid() &&
+		!i.unitPrice.IsNegative() &&
+		i.unitPrice.Currency() == currency &&
 		(i.deliveryDeadline.IsZero() || i.deliveryDeadline.Location() == time.UTC)
 }
 
 // Terms is an immutable structured snapshot of an agreement's commercial terms.
 type Terms struct {
-	currencyCode       string
+	currency           money.Currency
 	lineItems          []LineItem
 	acceptanceCriteria string
 	paymentTermDays    int64
@@ -141,18 +104,18 @@ type Terms struct {
 
 // NewTerms validates and creates a defensively copied terms value.
 func NewTerms(currencyCode string, lineItems []LineItem, acceptanceCriteria string, paymentTermDays int64) (Terms, error) {
-	currencyCode = strings.TrimSpace(currencyCode)
-	acceptanceCriteria = strings.TrimSpace(acceptanceCriteria)
-	if !validCurrencyCode(currencyCode) {
-		return Terms{}, fmt.Errorf("%w: %q", ErrInvalidCurrency, currencyCode)
+	currency, err := money.ParseCurrency(strings.TrimSpace(currencyCode))
+	if err != nil {
+		return Terms{}, err
 	}
+	acceptanceCriteria = strings.TrimSpace(acceptanceCriteria)
 	if len(lineItems) == 0 || acceptanceCriteria == "" || paymentTermDays < 0 {
 		return Terms{}, ErrInvalidTerms
 	}
 	copiedItems := append([]LineItem(nil), lineItems...)
 	seenIDs := make(map[string]struct{}, len(copiedItems))
 	for _, item := range copiedItems {
-		if !item.valid(currencyCode) {
+		if !item.valid(currency) {
 			return Terms{}, ErrInvalidTerms
 		}
 		id := strings.TrimSpace(item.lineID)
@@ -162,16 +125,21 @@ func NewTerms(currencyCode string, lineItems []LineItem, acceptanceCriteria stri
 		seenIDs[id] = struct{}{}
 	}
 	return Terms{
-		currencyCode:       currencyCode,
+		currency:           currency,
 		lineItems:          copiedItems,
 		acceptanceCriteria: acceptanceCriteria,
 		paymentTermDays:    paymentTermDays,
 	}, nil
 }
 
-// CurrencyCode returns the terms' explicit currency code.
+// Currency returns the terms' validated ISO 4217 currency.
+func (t Terms) Currency() money.Currency {
+	return t.currency
+}
+
+// CurrencyCode returns the terms' explicit ISO 4217 currency code.
 func (t Terms) CurrencyCode() string {
-	return t.currencyCode
+	return t.currency.Code()
 }
 
 // LineItems returns a defensive copy of the line items.
@@ -204,13 +172,13 @@ func (t Terms) PaymentTermDays() int64 {
 }
 
 func (t Terms) valid() bool {
-	if !validCurrencyCode(t.currencyCode) || len(t.lineItems) == 0 ||
+	if !t.currency.IsValid() || len(t.lineItems) == 0 ||
 		strings.TrimSpace(t.acceptanceCriteria) == "" || t.paymentTermDays < 0 {
 		return false
 	}
 	seenIDs := make(map[string]struct{}, len(t.lineItems))
 	for _, item := range t.lineItems {
-		if !item.valid(t.currencyCode) {
+		if !item.valid(t.currency) {
 			return false
 		}
 		id := strings.TrimSpace(item.lineID)
