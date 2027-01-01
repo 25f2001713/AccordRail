@@ -14,6 +14,7 @@ import (
 	"github.com/Raizeo/AccordRail/internal/platform/database"
 	"github.com/Raizeo/AccordRail/internal/platform/httpapi"
 	"github.com/Raizeo/AccordRail/internal/platform/logging"
+	"github.com/Raizeo/AccordRail/internal/platform/metrics"
 )
 
 func main() {
@@ -38,11 +39,22 @@ func run() error {
 	}
 	defer pool.Close()
 
-	server := httpapi.NewServer(pool)
+	var metricsRegistry *metrics.Registry
+	if cfg.MetricsEnabled {
+		metricsRegistry = metrics.NewRegistry()
+	}
+	server := httpapi.NewServerWithOptions(pool, httpapi.Options{
+		MetricsEnabled: cfg.MetricsEnabled,
+		Metrics:        metricsRegistry,
+	})
 	server.Addr = cfg.HTTPAddr
 	serverErr := make(chan error, 1)
 	go func() {
-		logger.Info("api listening", "address", cfg.HTTPAddr, "environment", cfg.Environment)
+		logger.Info("api listening",
+			"address", cfg.HTTPAddr,
+			"environment", cfg.Environment,
+			"metrics_enabled", cfg.MetricsEnabled,
+		)
 		serverErr <- server.ListenAndServe()
 	}()
 
