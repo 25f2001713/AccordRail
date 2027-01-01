@@ -196,6 +196,16 @@ Avoid embedding every possible commercial clause into the initial schema.
 
 The model should support extension without making the core transaction engine dependent on arbitrary JSON fields.
 
+### 4.4 Agreement Invariants
+
+The initial agreement domain implementation enforces these invariants:
+
+- A new agreement starts in `DRAFT` with version number `1`.
+- An amendment appends the next sequential version number and never mutates an existing version.
+- Lifecycle transitions are `DRAFT` to `PROPOSED`, `PROPOSED` to `ACTIVE`, and `ACTIVE` to `EXPIRED` or `TERMINATED`. `EXPIRED` and `TERMINATED` are terminal states.
+- A version requires an effective timestamp. Its expiration timestamp is optional and, when present, must not precede the effective timestamp.
+- Effective, expiration, and delivery-deadline timestamps are normalized to UTC.
+
 ## 5. Commercial Transaction Domain
 
 ### 5.1 Commercial Transaction
