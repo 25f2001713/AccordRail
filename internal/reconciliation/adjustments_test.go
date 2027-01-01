@@ -5,10 +5,20 @@ import (
 	"math"
 	"math/big"
 	"testing"
+
+	"github.com/Raizeo/AccordRail/internal/platform/money"
 )
 
-func moneyOf(minor int64, currency string) Money {
-	return Money{MinorUnits: minor, Currency: currency}
+func moneyOf(minor int64, currency string) money.Money {
+	cur, err := money.ParseCurrency(currency)
+	if err != nil {
+		panic(err)
+	}
+	m, err := money.New(minor, cur)
+	if err != nil {
+		panic(err)
+	}
+	return m
 }
 
 func TestMultiplyAndRoundTieBreaking(t *testing.T) {

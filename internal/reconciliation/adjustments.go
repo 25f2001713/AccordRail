@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Raizeo/AccordRail/internal/platform/money"
 )
 
 // RuleSetTaxAdjustmentsV1 identifies the deterministic tax-rounding, discount,
@@ -180,7 +182,7 @@ type Discount struct {
 	Kind                DiscountKind  `json:"kind"`
 	Order               DiscountOrder `json:"order"`
 	Rate                ExactRate     `json:"rate,omitempty"`
-	Amount              Money         `json:"amount,omitempty"`
+	Amount              money.Money   `json:"amount,omitempty"`
 	RoundingMode        RoundingMode  `json:"rounding_mode,omitempty"`
 	ToleranceMinorUnits int64         `json:"tolerance_minor_units,omitempty"`
 }
@@ -191,7 +193,7 @@ type Adjustment struct {
 	Kind       AdjustmentKind `json:"kind"`
 	InvoiceID  string         `json:"invoice_id"`
 	ReasonCode string         `json:"reason_code"`
-	Amount     Money          `json:"amount"`
+	Amount     money.Money    `json:"amount"`
 }
 
 // AdjustmentInput holds the inputs for deterministic tax, discount, and
@@ -200,10 +202,10 @@ type AdjustmentInput struct {
 	InvoiceID                     string       `json:"invoice_id"`
 	KnownInvoiceIDs               []string     `json:"known_invoice_ids,omitempty"`
 	EvaluatedAt                   time.Time    `json:"evaluated_at"`
-	Subtotal                      Money        `json:"subtotal"`
-	Tax                           Money        `json:"tax"`
-	DiscountAmount                Money        `json:"discount_amount"`
-	NetPayable                    Money        `json:"net_payable"`
+	Subtotal                      money.Money  `json:"subtotal"`
+	Tax                           money.Money  `json:"tax"`
+	DiscountAmount                money.Money  `json:"discount_amount"`
+	NetPayable                    money.Money  `json:"net_payable"`
 	TaxRule                       *TaxRule     `json:"tax_rule,omitempty"`
 	Discount                      *Discount    `json:"discount,omitempty"`
 	Adjustments                   []Adjustment `json:"adjustments,omitempty"`
@@ -242,7 +244,7 @@ func ReconcileAdjustments(in AdjustmentInput) (AdjustmentRun, error) {
 		return AdjustmentRun{}, err
 	}
 	in.EvaluatedAt = in.EvaluatedAt.UTC().Round(0)
-	currency := in.Subtotal.Currency
+	currency := in.Subtotal.Currency().Code()
 	found := []Discrepancy{}
 
 	var expectedDiscount int64
@@ -252,36 +254,36 @@ func ReconcileAdjustments(in AdjustmentInput) (AdjustmentRun, error) {
 		discountOrder = in.Discount.Order
 		switch in.Discount.Kind {
 		case DiscountFixed:
-			expectedDiscount = in.Discount.Amount.MinorUnits
+			expectedDiscount = in.Discount.Amount.Amount()
 		case DiscountRate:
 			discountRounding = in.Discount.RoundingMode
 			var err error
-			expectedDiscount, err = MultiplyAndRound(in.Subtotal.MinorUnits, in.Discount.Rate, in.Discount.RoundingMode)
+			expectedDiscount, err = MultiplyAndRound(in.Subtotal.Amount(), in.Discount.Rate, in.Discount.RoundingMode)
 			if err != nil {
 				return AdjustmentRun{}, fmt.Errorf("discount calculation: %w", err)
 			}
 		}
-		if expectedDiscount > in.Subtotal.MinorUnits {
-			return AdjustmentRun{}, fmt.Errorf("%w: %d > %d", ErrDiscountExceedsSubtotal, expectedDiscount, in.Subtotal.MinorUnits)
+		if expectedDiscount > in.Subtotal.Amount() {
+			return AdjustmentRun{}, fmt.Errorf("%w: %d > %d", ErrDiscountExceedsSubtotal, expectedDiscount, in.Subtotal.Amount())
 		}
-		diff := in.DiscountAmount.MinorUnits - expectedDiscount
-		if absInt64Diff(in.DiscountAmount.MinorUnits, expectedDiscount).Cmp(big.NewInt(in.Discount.ToleranceMinorUnits)) > 0 {
+		diff := in.DiscountAmount.Amount() - expectedDiscount
+		if absInt64Diff(in.DiscountAmount.Amount(), expectedDiscount).Cmp(big.NewInt(in.Discount.ToleranceMinorUnits)) > 0 {
 			explanation := fmt.Sprintf(
 				"Discount mismatch (%s, %s): expected %d %s minor units, actual %d (tolerance %d).",
 				in.Discount.Kind, in.Discount.Order, expectedDiscount, currency,
-				in.DiscountAmount.MinorUnits, in.Discount.ToleranceMinorUnits,
+				in.DiscountAmount.Amount(), in.Discount.ToleranceMinorUnits,
 			)
 			if in.Discount.Kind == DiscountRate {
 				explanation = fmt.Sprintf(
 					"Discount mismatch (rate %s, %s, %s): expected %d %s minor units, actual %d (tolerance %d).",
 					in.Discount.Rate, in.Discount.Order, in.Discount.RoundingMode, expectedDiscount,
-					currency, in.DiscountAmount.MinorUnits, in.Discount.ToleranceMinorUnits,
+					currency, in.DiscountAmount.Amount(), in.Discount.ToleranceMinorUnits,
 				)
 			}
 			found = append(found, Discrepancy{
 				Category:       CategoryDiscountAmountMismatch,
 				Expected:       strconv.FormatInt(expectedDiscount, 10),
-				Actual:         strconv.FormatInt(in.DiscountAmount.MinorUnits, 10),
+				Actual:         strconv.FormatInt(in.DiscountAmount.Amount(), 10),
 				Difference:     strconv.FormatInt(diff, 10),
 				UnitOrCurrency: currency,
 				Explanation:    explanation,
@@ -289,12 +291,12 @@ func ReconcileAdjustments(in AdjustmentInput) (AdjustmentRun, error) {
 		}
 	}
 
-	taxableBase := in.Subtotal.MinorUnits
+	taxableBase := in.Subtotal.Amount()
 	if in.Discount != nil && in.Discount.Order == DiscountBeforeTax {
-		taxableBase = in.Subtotal.MinorUnits - expectedDiscount
+		taxableBase = in.Subtotal.Amount() - expectedDiscount
 	}
 
-	expectedTax := in.Tax.MinorUnits
+	expectedTax := in.Tax.Amount()
 	var taxRounding RoundingMode
 	if in.TaxRule != nil {
 		taxRounding = in.TaxRule.RoundingMode
@@ -303,18 +305,18 @@ func ReconcileAdjustments(in AdjustmentInput) (AdjustmentRun, error) {
 		if err != nil {
 			return AdjustmentRun{}, fmt.Errorf("tax calculation: %w", err)
 		}
-		if absInt64Diff(in.Tax.MinorUnits, expectedTax).Cmp(big.NewInt(in.TaxRule.ToleranceMinorUnits)) > 0 {
-			diff := new(big.Int).Sub(big.NewInt(in.Tax.MinorUnits), big.NewInt(expectedTax))
+		if absInt64Diff(in.Tax.Amount(), expectedTax).Cmp(big.NewInt(in.TaxRule.ToleranceMinorUnits)) > 0 {
+			diff := new(big.Int).Sub(big.NewInt(in.Tax.Amount()), big.NewInt(expectedTax))
 			found = append(found, Discrepancy{
 				Category:       CategoryTaxAmountMismatch,
 				Expected:       strconv.FormatInt(expectedTax, 10),
-				Actual:         strconv.FormatInt(in.Tax.MinorUnits, 10),
+				Actual:         strconv.FormatInt(in.Tax.Amount(), 10),
 				Difference:     diff.String(),
 				UnitOrCurrency: currency,
 				Explanation: fmt.Sprintf(
 					"Tax mismatch on taxable base %d at rate %s (%s): expected %d %s minor units, actual %d (tolerance %d).",
 					taxableBase, in.TaxRule.Rate, in.TaxRule.RoundingMode, expectedTax,
-					currency, in.Tax.MinorUnits, in.TaxRule.ToleranceMinorUnits,
+					currency, in.Tax.Amount(), in.TaxRule.ToleranceMinorUnits,
 				),
 			})
 		}
@@ -344,7 +346,7 @@ func ReconcileAdjustments(in AdjustmentInput) (AdjustmentRun, error) {
 			})
 			continue
 		}
-		amt := big.NewInt(adj.Amount.MinorUnits)
+		amt := big.NewInt(adj.Amount.Amount())
 		if adj.Kind == AdjustmentCreditMemo {
 			totalCredits.Add(totalCredits, amt)
 		} else {
@@ -353,7 +355,7 @@ func ReconcileAdjustments(in AdjustmentInput) (AdjustmentRun, error) {
 	}
 
 	// net_payable = subtotal - discount + tax - credits + debits (exact big.Int).
-	expectedNet := big.NewInt(in.Subtotal.MinorUnits)
+	expectedNet := big.NewInt(in.Subtotal.Amount())
 	expectedNet.Sub(expectedNet, big.NewInt(expectedDiscount))
 	expectedNet.Add(expectedNet, big.NewInt(expectedTax))
 	expectedNet.Sub(expectedNet, totalCredits)
@@ -366,7 +368,7 @@ func ReconcileAdjustments(in AdjustmentInput) (AdjustmentRun, error) {
 		return AdjustmentRun{}, fmt.Errorf("adjustment totals: %w", ErrOverflow)
 	}
 
-	actualNet := big.NewInt(in.NetPayable.MinorUnits)
+	actualNet := big.NewInt(in.NetPayable.Amount())
 	netDiff := new(big.Int).Sub(actualNet, expectedNet)
 	absNetDiff := new(big.Int).Abs(netDiff)
 	if absNetDiff.Cmp(big.NewInt(in.NetPayableToleranceMinorUnits)) > 0 {
@@ -378,16 +380,16 @@ func ReconcileAdjustments(in AdjustmentInput) (AdjustmentRun, error) {
 			UnitOrCurrency: currency,
 			Explanation: fmt.Sprintf(
 				"Net payable mismatch: expected subtotal(%d) - discount(%d) + tax(%d) - credits(%s) + debits(%s) = %s %s minor units, actual %d (tolerance %d).",
-				in.Subtotal.MinorUnits, expectedDiscount, expectedTax,
+				in.Subtotal.Amount(), expectedDiscount, expectedTax,
 				totalCredits.String(), totalDebits.String(), expectedNet.String(),
-				currency, in.NetPayable.MinorUnits, in.NetPayableToleranceMinorUnits,
+				currency, in.NetPayable.Amount(), in.NetPayableToleranceMinorUnits,
 			),
 		})
 	}
 
 	breakdown := CalculationBreakdown{
 		Currency:             currency,
-		Subtotal:             strconv.FormatInt(in.Subtotal.MinorUnits, 10),
+		Subtotal:             strconv.FormatInt(in.Subtotal.Amount(), 10),
 		ExpectedDiscount:     strconv.FormatInt(expectedDiscount, 10),
 		DiscountOrder:        discountOrder,
 		DiscountRoundingMode: discountRounding,
@@ -431,32 +433,32 @@ func validateAdjustmentInput(in AdjustmentInput) error {
 		return fmt.Errorf("%w: net payable tolerance", ErrNegativeValue)
 	}
 
-	currency := in.Subtotal.Currency
+	currency := in.Subtotal.Currency()
 	for _, field := range []struct {
 		name   string
-		amount Money
+		amount money.Money
 	}{
 		{"subtotal", in.Subtotal},
 		{"tax", in.Tax},
 		{"discount amount", in.DiscountAmount},
 	} {
-		if field.amount.MinorUnits < 0 {
+		if field.amount.Amount() < 0 {
 			return fmt.Errorf("%w: %s", ErrNegativeValue, field.name)
 		}
-		if !isCurrencyCode(field.amount.Currency) {
-			return fmt.Errorf("%w: %s needs a three-letter upper-case currency code", ErrInvalidInput, field.name)
+		if !field.amount.Currency().IsValid() {
+			return fmt.Errorf("%w: %s needs a valid ISO 4217 currency code", ErrInvalidCurrency, field.name)
 		}
-		if field.amount.Currency != currency {
-			return fmt.Errorf("%w: %s uses %s, expected %s", ErrCurrencyMismatch, field.name, field.amount.Currency, currency)
+		if field.amount.Currency() != currency {
+			return fmt.Errorf("%w: %s uses %s, expected %s", ErrCurrencyMismatch, field.name, field.amount.Currency().Code(), currency.Code())
 		}
 	}
-	if !isCurrencyCode(in.NetPayable.Currency) {
-		return fmt.Errorf("%w: net payable needs a three-letter upper-case currency code", ErrInvalidInput)
+	if !in.NetPayable.Currency().IsValid() {
+		return fmt.Errorf("%w: net payable needs a valid ISO 4217 currency code", ErrInvalidCurrency)
 	}
-	if in.NetPayable.Currency != currency {
-		return fmt.Errorf("%w: net payable uses %s, expected %s", ErrCurrencyMismatch, in.NetPayable.Currency, currency)
+	if in.NetPayable.Currency() != currency {
+		return fmt.Errorf("%w: net payable uses %s, expected %s", ErrCurrencyMismatch, in.NetPayable.Currency().Code(), currency.Code())
 	}
-	if in.NetPayable.MinorUnits == math.MinInt64 {
+	if in.NetPayable.Amount() == math.MinInt64 {
 		// Guard only against pathological values when computing tolerances; valid int64 otherwise.
 		return fmt.Errorf("net payable: %w", ErrOverflow)
 	}
@@ -482,14 +484,14 @@ func validateAdjustmentInput(in AdjustmentInput) error {
 		}
 		switch in.Discount.Kind {
 		case DiscountFixed:
-			if in.Discount.Amount.MinorUnits < 0 {
+			if in.Discount.Amount.Amount() < 0 {
 				return fmt.Errorf("%w: fixed discount amount", ErrNegativeValue)
 			}
-			if !isCurrencyCode(in.Discount.Amount.Currency) {
-				return fmt.Errorf("%w: fixed discount needs a three-letter upper-case currency code", ErrInvalidInput)
+			if !in.Discount.Amount.Currency().IsValid() {
+				return fmt.Errorf("%w: fixed discount needs a valid ISO 4217 currency code", ErrInvalidCurrency)
 			}
-			if in.Discount.Amount.Currency != currency {
-				return fmt.Errorf("%w: fixed discount uses %s, expected %s", ErrCurrencyMismatch, in.Discount.Amount.Currency, currency)
+			if in.Discount.Amount.Currency() != currency {
+				return fmt.Errorf("%w: fixed discount uses %s, expected %s", ErrCurrencyMismatch, in.Discount.Amount.Currency().Code(), currency.Code())
 			}
 		case DiscountRate:
 			if err := in.Discount.Rate.validate(); err != nil {
@@ -526,14 +528,14 @@ func validateAdjustmentInput(in AdjustmentInput) error {
 		if strings.TrimSpace(adj.ReasonCode) == "" {
 			return fmt.Errorf("%w: adjustment %q requires reason_code", ErrInvalidInput, id)
 		}
-		if adj.Amount.MinorUnits < 0 {
+		if adj.Amount.Amount() < 0 {
 			return fmt.Errorf("%w: adjustment %q amount", ErrNegativeValue, id)
 		}
-		if !isCurrencyCode(adj.Amount.Currency) {
-			return fmt.Errorf("%w: adjustment %q needs a three-letter upper-case currency code", ErrInvalidInput, id)
+		if !adj.Amount.Currency().IsValid() {
+			return fmt.Errorf("%w: adjustment %q needs a valid ISO 4217 currency code", ErrInvalidCurrency, id)
 		}
-		if adj.Amount.Currency != currency {
-			return fmt.Errorf("%w: adjustment %q uses %s, expected %s", ErrCurrencyMismatch, id, adj.Amount.Currency, currency)
+		if adj.Amount.Currency() != currency {
+			return fmt.Errorf("%w: adjustment %q uses %s, expected %s", ErrCurrencyMismatch, id, adj.Amount.Currency().Code(), currency.Code())
 		}
 	}
 
