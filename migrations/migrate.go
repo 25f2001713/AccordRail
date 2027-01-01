@@ -32,17 +32,28 @@ func downMigrationName(upName string) (string, error) {
 	return strings.TrimSuffix(upName, ".up.sql") + ".down.sql", nil
 }
 
+type migrationStage int
+
+const (
+	migrationAfterExec migrationStage = iota + 1
+	migrationAfterLedger
+)
+
 // Up applies each unapplied, ordered SQL migration in its own transaction.
 func Up(ctx context.Context, pool *pgxpool.Pool) error {
+	return up(ctx, pool, files, nil)
+}
+
+func up(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, hook func(migrationStage, string) error) error {
 	if _, err := pool.Exec(ctx, `CREATE TABLE IF NOT EXISTS accordrail_schema_migrations (version text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())`); err != nil {
 		return fmt.Errorf("create migration ledger: %w", err)
 	}
-	entries, err := listUpMigrations(files)
+	entries, err := listUpMigrations(fsys)
 	if err != nil {
 		return err
 	}
 	for _, name := range entries {
-		body, err := files.ReadFile(name)
+		body, err := fs.ReadFile(fsys, name)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", name, err)
 		}
@@ -55,8 +66,14 @@ func Up(ctx context.Context, pool *pgxpool.Pool) error {
 		if err == nil && !applied {
 			_, err = tx.Exec(ctx, string(body), pgx.QueryExecModeSimpleProtocol)
 		}
+		if err == nil && !applied && hook != nil {
+			err = hook(migrationAfterExec, name)
+		}
 		if err == nil && !applied {
 			_, err = tx.Exec(ctx, `INSERT INTO accordrail_schema_migrations (version) VALUES ($1)`, name)
+		}
+		if err == nil && !applied && hook != nil {
+			err = hook(migrationAfterLedger, name)
 		}
 		if err != nil {
 			_ = tx.Rollback(ctx)
@@ -72,6 +89,10 @@ func Up(ctx context.Context, pool *pgxpool.Pool) error {
 // Down executes the most recently applied migration's matching .down.sql file.
 // It refuses to proceed when the migration does not provide a rollback.
 func Down(ctx context.Context, pool *pgxpool.Pool) error {
+	return down(ctx, pool, files, nil)
+}
+
+func down(ctx context.Context, pool *pgxpool.Pool, fsys fs.FS, hook func(migrationStage, string) error) error {
 	var version string
 	err := pool.QueryRow(ctx, `SELECT version FROM accordrail_schema_migrations ORDER BY version DESC LIMIT 1`).Scan(&version)
 	if err != nil {
@@ -84,7 +105,7 @@ func Down(ctx context.Context, pool *pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
-	body, err := files.ReadFile(downName)
+	body, err := fs.ReadFile(fsys, downName)
 	if err != nil {
 		return fmt.Errorf("migration %s has no down migration: %w", version, err)
 	}
@@ -96,9 +117,21 @@ func Down(ctx context.Context, pool *pgxpool.Pool) error {
 		_ = tx.Rollback(ctx)
 		return fmt.Errorf("rollback migration %s: %w", version, err)
 	}
+	if hook != nil {
+		if err := hook(migrationAfterExec, version); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("rollback migration %s: %w", version, err)
+		}
+	}
 	if _, err := tx.Exec(ctx, `DELETE FROM accordrail_schema_migrations WHERE version = $1`, version); err != nil {
 		_ = tx.Rollback(ctx)
 		return fmt.Errorf("remove migration record %s: %w", version, err)
+	}
+	if hook != nil {
+		if err := hook(migrationAfterLedger, version); err != nil {
+			_ = tx.Rollback(ctx)
+			return fmt.Errorf("rollback migration %s: %w", version, err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit rollback %s: %w", version, err)
