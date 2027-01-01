@@ -11,18 +11,13 @@ package reconciliation
 import (
 	"errors"
 	"time"
+
+	"github.com/Raizeo/AccordRail/internal/platform/money"
 )
 
 // RuleSetV1 is the first rule set. A change to the rules needs a new version so
 // that earlier runs stay reproducible.
 const RuleSetV1 = "v1"
-
-// Money is an exact amount in the minor units of its currency, such as cents for
-// USD. The package never converts between currencies or minor-unit scales.
-type Money struct {
-	MinorUnits int64  `json:"minor_units"`
-	Currency   string `json:"currency"` // three upper-case letters (ISO 4217)
-}
 
 // ReconciliationInput holds everything one run depends on. Quantities are whole
 // numbers of Unit. All fields are values, so a copy is an independent snapshot.
@@ -33,17 +28,17 @@ type ReconciliationInput struct {
 	RuleSetVersion     string    `json:"rule_set_version"`
 	EvaluatedAt        time.Time `json:"evaluated_at"` // must be UTC
 
-	Unit               string `json:"unit"`
-	ContractedQuantity int64  `json:"contracted_quantity"`
-	ContractUnitPrice  Money  `json:"contract_unit_price"`
-	DeliveredQuantity  int64  `json:"delivered_quantity"`
-	AcceptedQuantity   int64  `json:"accepted_quantity"`
+	Unit               string      `json:"unit"`
+	ContractedQuantity int64       `json:"contracted_quantity"`
+	ContractUnitPrice  money.Money `json:"contract_unit_price"`
+	DeliveredQuantity  int64       `json:"delivered_quantity"`
+	AcceptedQuantity   int64       `json:"accepted_quantity"`
 
-	InvoicedQuantity  int64 `json:"invoiced_quantity"`
-	InvoicedUnitPrice Money `json:"invoiced_unit_price"`
-	InvoicedSubtotal  Money `json:"invoiced_subtotal"`
-	InvoicedTax       Money `json:"invoiced_tax"`
-	InvoicedTotal     Money `json:"invoiced_total"`
+	InvoicedQuantity  int64       `json:"invoiced_quantity"`
+	InvoicedUnitPrice money.Money `json:"invoiced_unit_price"`
+	InvoicedSubtotal  money.Money `json:"invoiced_subtotal"`
+	InvoicedTax       money.Money `json:"invoiced_tax"`
+	InvoicedTotal     money.Money `json:"invoiced_total"`
 }
 
 // Status is the outcome of a run. No status means "approved".
@@ -101,7 +96,8 @@ type ReconciliationRun struct {
 var (
 	ErrInvalidInput     = errors.New("reconciliation: invalid input")
 	ErrNegativeValue    = errors.New("reconciliation: negative quantity or amount")
-	ErrCurrencyMismatch = errors.New("reconciliation: invoice mixes currencies")
-	ErrOverflow         = errors.New("reconciliation: amount overflows int64 minor units")
+	ErrInvalidCurrency  = money.ErrInvalidCurrency
+	ErrCurrencyMismatch = money.ErrCurrencyMismatch
+	ErrOverflow         = money.ErrOverflow
 	ErrUnknownRuleSet   = errors.New("reconciliation: unknown rule set version")
 )
