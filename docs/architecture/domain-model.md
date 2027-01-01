@@ -205,6 +205,8 @@ The initial agreement domain implementation enforces these invariants:
 - Lifecycle transitions are `DRAFT` to `PROPOSED`, `PROPOSED` to `ACTIVE`, and `ACTIVE` to `EXPIRED` or `TERMINATED`. `EXPIRED` and `TERMINATED` are terminal states.
 - A version requires an effective timestamp. Its expiration timestamp is optional and, when present, must not precede the effective timestamp.
 - Effective, expiration, and delivery-deadline timestamps are normalized to UTC.
+- Each line item carries a trimmed, non-empty stable `lineID` (unique within a `Terms` snapshot) and `unit` of measure so amendments and downstream reconciliation can trace lines reliably.
+- Amendments are rejected once an agreement is `EXPIRED` or `TERMINATED`, and an amendment's `effectiveAt` must not precede the previous version's `effectiveAt`.
 
 ## 5. Commercial Transaction Domain
 

@@ -181,23 +181,31 @@ func TestTermsAndLineItemValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("money.New(-100) error = %v", err)
 	}
-	if _, err := NewLineItem("item", 1, negPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
+	if _, err := NewLineItem("line-1", "item", 1, "unit", negPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
 		t.Fatalf("NewLineItem() with negative unit price error = %v, want ErrInvalidTerms", err)
 	}
-	if _, err := NewLineItem("item", 1, money.Money{}, time.Time{}); !errors.Is(err, money.ErrInvalidCurrency) {
+	if _, err := NewLineItem("line-1", "item", 1, "unit", money.Money{}, time.Time{}); !errors.Is(err, money.ErrInvalidCurrency) {
 		t.Fatalf("NewLineItem() with invalid unit-price currency error = %v, want money.ErrInvalidCurrency", err)
 	}
-	if _, err := NewLineItem("  ", 1, usdPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
+	if _, err := NewLineItem(" ", "item", 1, "unit", usdPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
+		t.Fatalf("NewLineItem() with empty lineID error = %v, want ErrInvalidTerms", err)
+	}
+	if _, err := NewLineItem("line-1", "  ", 1, "unit", usdPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
 		t.Fatalf("NewLineItem() with empty description error = %v, want ErrInvalidTerms", err)
 	}
-	if _, err := NewLineItem("item", 0, usdPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
+	if _, err := NewLineItem("line-1", "item", 1, "  ", usdPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
+		t.Fatalf("NewLineItem() with empty unit error = %v, want ErrInvalidTerms", err)
+	}
+	if _, err := NewLineItem("line-1", "item", 0, "unit", usdPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
 		t.Fatalf("NewLineItem() with zero quantity error = %v, want ErrInvalidTerms", err)
 	}
-	if _, err := NewLineItem("item", -1, usdPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
+	if _, err := NewLineItem("line-1", "item", -1, "unit", usdPrice, time.Time{}); !errors.Is(err, ErrInvalidTerms) {
 		t.Fatalf("NewLineItem() with negative quantity error = %v, want ErrInvalidTerms", err)
 	}
 
 	validItem := mustLineItem(t, "item", 1, 100, "USD", time.Time{})
+	dupItem := mustLineItemWithID(t, "  LINE-1 ", "item", 2, "kg", 200, "USD", time.Time{})
+	sameIDItem := mustLineItemWithID(t, "LINE-1", "other", 1, "kg", 150, "USD", time.Time{})
 	tests := []struct {
 		name               string
 		currencyCode       string
@@ -213,6 +221,7 @@ func TestTermsAndLineItemValidation(t *testing.T) {
 		{name: "negative payment days", currencyCode: "USD", items: []LineItem{validItem}, acceptanceCriteria: "accepted", paymentTermDays: -1, wantErr: ErrInvalidTerms},
 		{name: "currency mismatch", currencyCode: "EUR", items: []LineItem{validItem}, acceptanceCriteria: "accepted", wantErr: ErrInvalidTerms},
 		{name: "zero-value item", currencyCode: "USD", items: []LineItem{{}}, acceptanceCriteria: "accepted", wantErr: ErrInvalidTerms},
+		{name: "duplicate lineID after trim", currencyCode: "USD", items: []LineItem{dupItem, sameIDItem}, acceptanceCriteria: "accepted", wantErr: ErrDuplicateLineItemID},
 	}
 
 	for _, tc := range tests {
@@ -359,7 +368,80 @@ func mustTerms(t *testing.T, currencyCode string, items []LineItem, acceptanceCr
 	return terms
 }
 
+func TestLineItemByIDAndTrimming(t *testing.T) {
+	item := mustLineItemWithID(t, "  SKU-42  ", "Steel bolts", 25, "  box  ", 500, "USD", time.Time{})
+	if item.LineID() != "SKU-42" || item.Unit() != "box" {
+		t.Fatalf("expected trimmed lineID/unit, got %q/%q", item.LineID(), item.Unit())
+	}
+
+	terms := mustTerms(t, "USD", []LineItem{item}, "Pass QC", 30)
+	got, ok := terms.LineItemByID(" SKU-42 ")
+	if !ok || got.LineID() != "SKU-42" || got.Unit() != "box" {
+		t.Fatalf("LineItemByID() = (%+v, %v), want SKU-42", got, ok)
+	}
+	got.description = "mutated copy"
+	again, ok := terms.LineItemByID("SKU-42")
+	if !ok || again.Description() != "Steel bolts" {
+		t.Fatalf("mutating lookup copy altered Terms: %+v", again)
+	}
+	if _, ok := terms.LineItemByID("missing"); ok {
+		t.Fatalf("expected missing lineID lookup to return false")
+	}
+	if _, ok := terms.LineItemByID("   "); ok {
+		t.Fatalf("expected blank lineID lookup to return false")
+	}
+}
+
+func TestAmendLifecycleGuardsAndEffectiveOrder(t *testing.T) {
+	for _, status := range []AgreementStatus{StatusDraft, StatusProposed, StatusActive} {
+		t.Run("allowed_in_"+string(status), func(t *testing.T) {
+			a := agreementAtStatus(t, status)
+			v, err := a.Amend(VersionInput{
+				EffectiveAt: testInstant(), // equal instant is allowed
+				Terms:       validTerms(t),
+			})
+			if err != nil {
+				t.Fatalf("Amend() in %s error = %v, want nil", status, err)
+			}
+			if v.VersionNumber() != 2 {
+				t.Fatalf("version = %d, want 2", v.VersionNumber())
+			}
+		})
+	}
+
+	for _, status := range []AgreementStatus{StatusExpired, StatusTerminated} {
+		t.Run("rejected_in_"+string(status), func(t *testing.T) {
+			a := agreementAtStatus(t, status)
+			if _, err := a.Amend(validVersionInput(t)); !errors.Is(err, ErrAmendmentNotAllowed) {
+				t.Fatalf("Amend() in %s error = %v, want ErrAmendmentNotAllowed", status, err)
+			}
+			if len(a.Versions()) != 1 {
+				t.Fatalf("failed Amend() changed Versions() length to %d, want 1", len(a.Versions()))
+			}
+		})
+	}
+
+	t.Run("backdated_effective_time_rejected", func(t *testing.T) {
+		a := agreementAtStatus(t, StatusActive)
+		_, err := a.Amend(VersionInput{
+			EffectiveAt: testInstant().Add(-time.Nanosecond),
+			Terms:       validTerms(t),
+		})
+		if !errors.Is(err, ErrInvalidVersion) {
+			t.Fatalf("backdated Amend() error = %v, want ErrInvalidVersion", err)
+		}
+		if len(a.Versions()) != 1 {
+			t.Fatalf("backdated Amend() changed Versions() length to %d, want 1", len(a.Versions()))
+		}
+	})
+}
+
 func mustLineItem(t *testing.T, description string, quantity, amountMinor int64, currencyCode string, deadline time.Time) LineItem {
+	t.Helper()
+	return mustLineItemWithID(t, "line-1", description, quantity, "unit", amountMinor, currencyCode, deadline)
+}
+
+func mustLineItemWithID(t *testing.T, lineID, description string, quantity int64, unit string, amountMinor int64, currencyCode string, deadline time.Time) LineItem {
 	t.Helper()
 	currency, err := money.ParseCurrency(currencyCode)
 	if err != nil {
@@ -369,7 +451,7 @@ func mustLineItem(t *testing.T, description string, quantity, amountMinor int64,
 	if err != nil {
 		t.Fatalf("money.New() error = %v", err)
 	}
-	item, err := NewLineItem(description, quantity, price, deadline)
+	item, err := NewLineItem(lineID, description, quantity, unit, price, deadline)
 	if err != nil {
 		t.Fatalf("NewLineItem() error = %v", err)
 	}

@@ -18,33 +18,44 @@ var (
 // Unit prices must be non-negative; negative adjustments or credits are
 // modeled separately rather than as negative line-item prices.
 type LineItem struct {
+	lineID           string
 	description      string
 	quantity         int64
+	unit             string
 	unitPrice        money.Money
 	deliveryDeadline time.Time
 }
 
 // NewLineItem validates and creates a commercial line item.
-func NewLineItem(description string, quantity int64, unitPrice money.Money, deliveryDeadline time.Time) (LineItem, error) {
+func NewLineItem(lineID, description string, quantity int64, unit string, unitPrice money.Money, deliveryDeadline time.Time) (LineItem, error) {
+	lineID = strings.TrimSpace(lineID)
 	description = strings.TrimSpace(description)
+	unit = strings.TrimSpace(unit)
 	if !unitPrice.Currency().IsValid() {
 		return LineItem{}, money.ErrInvalidCurrency
 	}
 	if unitPrice.IsNegative() {
 		return LineItem{}, fmt.Errorf("%w: unit price cannot be negative", ErrInvalidTerms)
 	}
-	if description == "" || quantity <= 0 {
+	if lineID == "" || description == "" || unit == "" || quantity <= 0 {
 		return LineItem{}, ErrInvalidTerms
 	}
 	if !deliveryDeadline.IsZero() {
 		deliveryDeadline = deliveryDeadline.UTC()
 	}
 	return LineItem{
+		lineID:           lineID,
 		description:      description,
 		quantity:         quantity,
+		unit:             unit,
 		unitPrice:        unitPrice,
 		deliveryDeadline: deliveryDeadline,
 	}, nil
+}
+
+// LineID returns the line item's stable trimmed identifier.
+func (i LineItem) LineID() string {
+	return i.lineID
 }
 
 // Description returns the line item's trimmed description.
@@ -55,6 +66,11 @@ func (i LineItem) Description() string {
 // Quantity returns the exact integer quantity.
 func (i LineItem) Quantity() int64 {
 	return i.quantity
+}
+
+// Unit returns the line item's trimmed unit of measure (for example, "unit", "kg", "pallet").
+func (i LineItem) Unit() string {
+	return i.unit
 }
 
 // UnitPrice returns the line item's immutable exact price.
@@ -68,7 +84,9 @@ func (i LineItem) DeliveryDeadline() time.Time {
 }
 
 func (i LineItem) valid(currency money.Currency) bool {
-	return strings.TrimSpace(i.description) != "" &&
+	return strings.TrimSpace(i.lineID) != "" &&
+		strings.TrimSpace(i.description) != "" &&
+		strings.TrimSpace(i.unit) != "" &&
 		i.quantity > 0 &&
 		i.unitPrice.Currency().IsValid() &&
 		!i.unitPrice.IsNegative() &&
@@ -95,10 +113,16 @@ func NewTerms(currencyCode string, lineItems []LineItem, acceptanceCriteria stri
 		return Terms{}, ErrInvalidTerms
 	}
 	copiedItems := append([]LineItem(nil), lineItems...)
+	seenIDs := make(map[string]struct{}, len(copiedItems))
 	for _, item := range copiedItems {
 		if !item.valid(currency) {
 			return Terms{}, ErrInvalidTerms
 		}
+		id := strings.TrimSpace(item.lineID)
+		if _, dup := seenIDs[id]; dup {
+			return Terms{}, fmt.Errorf("%w: %q", ErrDuplicateLineItemID, id)
+		}
+		seenIDs[id] = struct{}{}
 	}
 	return Terms{
 		currency:           currency,
@@ -123,6 +147,20 @@ func (t Terms) LineItems() []LineItem {
 	return append([]LineItem(nil), t.lineItems...)
 }
 
+// LineItemByID returns a copy of the line item with the given trimmed identifier.
+func (t Terms) LineItemByID(id string) (LineItem, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return LineItem{}, false
+	}
+	for _, item := range t.lineItems {
+		if strings.TrimSpace(item.lineID) == id {
+			return item, true
+		}
+	}
+	return LineItem{}, false
+}
+
 // AcceptanceCriteria returns the terms' acceptance criteria.
 func (t Terms) AcceptanceCriteria() string {
 	return t.acceptanceCriteria
@@ -138,10 +176,16 @@ func (t Terms) valid() bool {
 		strings.TrimSpace(t.acceptanceCriteria) == "" || t.paymentTermDays < 0 {
 		return false
 	}
+	seenIDs := make(map[string]struct{}, len(t.lineItems))
 	for _, item := range t.lineItems {
 		if !item.valid(t.currency) {
 			return false
 		}
+		id := strings.TrimSpace(item.lineID)
+		if _, dup := seenIDs[id]; dup {
+			return false
+		}
+		seenIDs[id] = struct{}{}
 	}
 	return true
 }
