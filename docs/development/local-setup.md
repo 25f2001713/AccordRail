@@ -17,7 +17,7 @@ make db-up
 make migrate-up
 ```
 
-Compose exposes PostgreSQL on `localhost:5432`, MinIO S3 API on `localhost:9000`, and MinIO console on `localhost:9001`. Its credentials are local development values only. Compose persists data in named volumes; `make db-down` stops containers and preserves those volumes. Removing volumes is destructive and should be done explicitly with `docker compose down -v` only when local data can be discarded.
+Compose exposes PostgreSQL on `localhost:5432`, MinIO S3 API on `localhost:9000`, and MinIO console on `localhost:9001`. Its credentials are local development values only. `make db-up` also runs the one-shot `minio-init` service, which creates the bucket named by `S3_BUCKET` (default `accordrail-evidence`) if it does not exist; the bucket is private and re-running `make db-up` is idempotent. Compose persists data in named volumes; `make db-down` stops containers and preserves those volumes. Removing volumes is destructive and should be done explicitly with `docker compose down -v` only when local data can be discarded.
 
 ## Install and run applications
 
