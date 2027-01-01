@@ -2,7 +2,7 @@ name: accordrail
 
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-accordrail}
       POSTGRES_USER: ${POSTGRES_USER:-accordrail}
