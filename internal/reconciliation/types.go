@@ -17,6 +17,10 @@ import (
 // that earlier runs stay reproducible.
 const RuleSetV1 = "v1"
 
+// RuleSetV2 supports multi-line-item agreements, partial delivery and acceptance
+// aggregation, and multi-invoice reconciliation with deterministic ordering.
+const RuleSetV2 = "v2"
+
 // Money is an exact amount in the minor units of its currency, such as cents for
 // USD. The package never converts between currencies or minor-unit scales.
 type Money struct {
@@ -64,6 +68,8 @@ type Category string
 
 const (
 	CategoryCurrencyMismatch               Category = "currency_mismatch"
+	CategoryUnmatchedLine                  Category = "unmatched_line"
+	CategoryUnitMismatch                   Category = "unit_mismatch"
 	CategoryDeliveryShortfall              Category = "delivery_shortfall"
 	CategoryDeliveryExcess                 Category = "delivery_excess"
 	CategoryAcceptanceShortfall            Category = "acceptance_shortfall"
@@ -82,6 +88,8 @@ const (
 // a currency mismatch.
 type Discrepancy struct {
 	Category       Category `json:"category"`
+	LineID         string   `json:"line_id,omitempty"`
+	DocumentID     string   `json:"document_id,omitempty"`
 	Expected       string   `json:"expected"`
 	Actual         string   `json:"actual"`
 	Difference     string   `json:"difference,omitempty"`
@@ -97,11 +105,73 @@ type ReconciliationRun struct {
 	Discrepancies []Discrepancy       `json:"discrepancies"` // in rule order, never nil
 }
 
-// Errors returned by Reconcile. Match them with errors.Is.
+// LineTerm defines one contracted line item in a multi-line agreement.
+type LineTerm struct {
+	LineID             string `json:"line_id"`
+	Unit               string `json:"unit"`
+	ContractedQuantity int64  `json:"contracted_quantity"`
+	ContractUnitPrice  Money  `json:"contract_unit_price"`
+}
+
+// DeliveryRecord represents one delivery receipt / GRN for a single line item.
+type DeliveryRecord struct {
+	DocumentID string `json:"document_id"`
+	LineID     string `json:"line_id"`
+	Unit       string `json:"unit"`
+	Quantity   int64  `json:"quantity"`
+}
+
+// AcceptanceRecord represents one acceptance record for a single line item.
+type AcceptanceRecord struct {
+	DocumentID string `json:"document_id"`
+	LineID     string `json:"line_id"`
+	Unit       string `json:"unit"`
+	Quantity   int64  `json:"quantity"`
+}
+
+// InvoiceLine represents one billed line item within an InvoiceDocument.
+type InvoiceLine struct {
+	LineID    string `json:"line_id"`
+	Unit      string `json:"unit"`
+	Quantity  int64  `json:"quantity"`
+	UnitPrice Money  `json:"unit_price"`
+}
+
+// InvoiceDocument represents an invoice that may span multiple line items.
+type InvoiceDocument struct {
+	DocumentID string        `json:"document_id"`
+	Lines      []InvoiceLine `json:"lines"`
+	Subtotal   Money         `json:"subtotal"`
+	Tax        Money         `json:"tax"`
+	Total      Money         `json:"total"`
+}
+
+// MultiLineInput holds everything one multi-line reconciliation run (v2) depends on.
+type MultiLineInput struct {
+	TransactionID      string             `json:"transaction_id"`
+	AgreementVersionID string             `json:"agreement_version_id"`
+	RuleSetVersion     string             `json:"rule_set_version"`
+	EvaluatedAt        time.Time          `json:"evaluated_at"` // must be UTC
+	Lines              []LineTerm         `json:"lines"`
+	Deliveries         []DeliveryRecord   `json:"deliveries,omitempty"`
+	Acceptances        []AcceptanceRecord `json:"acceptances,omitempty"`
+	Invoices           []InvoiceDocument  `json:"invoices,omitempty"`
+}
+
+// MultiLineRun is the result of evaluating a MultiLineInput.
+type MultiLineRun struct {
+	Input         MultiLineInput `json:"input"`
+	Status        Status         `json:"status"`
+	Discrepancies []Discrepancy  `json:"discrepancies"` // in canonical order, never nil
+}
+
+// Errors returned by Reconcile and ReconcileMultiLine. Match them with errors.Is.
 var (
-	ErrInvalidInput     = errors.New("reconciliation: invalid input")
-	ErrNegativeValue    = errors.New("reconciliation: negative quantity or amount")
-	ErrCurrencyMismatch = errors.New("reconciliation: invoice mixes currencies")
-	ErrOverflow         = errors.New("reconciliation: amount overflows int64 minor units")
-	ErrUnknownRuleSet   = errors.New("reconciliation: unknown rule set version")
+	ErrInvalidInput      = errors.New("reconciliation: invalid input")
+	ErrNegativeValue     = errors.New("reconciliation: negative quantity or amount")
+	ErrCurrencyMismatch  = errors.New("reconciliation: invoice mixes currencies")
+	ErrOverflow          = errors.New("reconciliation: amount overflows int64 minor units")
+	ErrUnknownRuleSet    = errors.New("reconciliation: unknown rule set version")
+	ErrDuplicateDocument = errors.New("reconciliation: duplicate document ID")
+	ErrDuplicateLine     = errors.New("reconciliation: duplicate line ID")
 )
