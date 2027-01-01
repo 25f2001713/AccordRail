@@ -15,6 +15,10 @@ var (
 	ErrInvalidTransition = errors.New("invalid agreement status transition")
 	// ErrInvalidVersion indicates invalid version terms, dates, or numbering.
 	ErrInvalidVersion = errors.New("invalid agreement version")
+	// ErrAmendmentNotAllowed indicates an agreement lifecycle state that forbids amendments.
+	ErrAmendmentNotAllowed = errors.New("agreement amendment not allowed")
+	// ErrDuplicateLineItemID indicates repeated line-item identifiers within one Terms snapshot.
+	ErrDuplicateLineItemID = errors.New("duplicate agreement line item ID")
 	// ErrVersionNotFound indicates that the requested version number is absent.
 	ErrVersionNotFound = errors.New("agreement version not found")
 )
@@ -66,6 +70,46 @@ func NewAgreement(id, buyerOrganizationID, supplierOrganizationID string, initia
 		supplierOrganizationID: supplierOrganizationID,
 		status:                 StatusDraft,
 		versions:               []AgreementVersion{version},
+	}, nil
+}
+
+// Rehydrate reconstructs a validated Agreement aggregate from persisted storage
+// without introducing persistence dependencies into this domain package.
+func Rehydrate(
+	id, buyerOrganizationID, supplierOrganizationID string,
+	status AgreementStatus,
+	versionInputs []VersionInput,
+) (*Agreement, error) {
+	id = strings.TrimSpace(id)
+	buyerOrganizationID = strings.TrimSpace(buyerOrganizationID)
+	supplierOrganizationID = strings.TrimSpace(supplierOrganizationID)
+	if id == "" {
+		return nil, fmt.Errorf("%w: ID is required", ErrInvalidAgreement)
+	}
+	if buyerOrganizationID == "" || supplierOrganizationID == "" || buyerOrganizationID == supplierOrganizationID {
+		return nil, ErrInvalidParties
+	}
+	if !validStatus(status) {
+		return nil, fmt.Errorf("%w: invalid status %q", ErrInvalidAgreement, status)
+	}
+	if len(versionInputs) == 0 {
+		return nil, fmt.Errorf("%w: at least one version is required", ErrInvalidVersion)
+	}
+
+	versions := make([]AgreementVersion, len(versionInputs))
+	for i, input := range versionInputs {
+		version, err := newAgreementVersion(int64(i+1), input)
+		if err != nil {
+			return nil, err
+		}
+		versions[i] = version
+	}
+	return &Agreement{
+		id:                     id,
+		buyerOrganizationID:    buyerOrganizationID,
+		supplierOrganizationID: supplierOrganizationID,
+		status:                 status,
+		versions:               versions,
 	}, nil
 }
 

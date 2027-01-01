@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -27,6 +28,14 @@ func NewServer(pool Pinger) *http.Server {
 
 // NewServerWithOptions builds the operational API surface with optional metrics instrumentation.
 func NewServerWithOptions(pool Pinger, opts Options) *http.Server {
+	return newServerWithOptions(pool, slog.Default(), opts)
+}
+
+func newServer(pool Pinger, logger *slog.Logger) *http.Server {
+	return newServerWithOptions(pool, logger, Options{})
+}
+
+func newServerWithOptions(pool Pinger, logger *slog.Logger, opts Options) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -45,15 +54,16 @@ func NewServerWithOptions(pool Pinger, opts Options) *http.Server {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
 
-	var handler http.Handler = mux
+	var inner http.Handler = interceptMuxErrors(mux)
 	if opts.MetricsEnabled && opts.Metrics != nil {
 		mux.Handle("GET /metrics", opts.Metrics.Handler())
-		handler = observeHTTP(opts.Metrics, mux)
+		inner = observeHTTP(opts.Metrics, mux, inner)
 	}
 
+	handler := securityHeaders(recoverPanic(logger)(requestID(inner)))
 	return &http.Server{
 		Addr:              "",
-		Handler:           requestID(handler),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
 		WriteTimeout:      30 * time.Second,
@@ -88,17 +98,17 @@ func (sr *statusRecorder) Unwrap() http.ResponseWriter {
 	return sr.ResponseWriter
 }
 
-func observeHTTP(reg *metrics.Registry, mux *http.ServeMux) http.Handler {
+func observeHTTP(reg *metrics.Registry, mux *http.ServeMux, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Skip recording GET/HEAD scrape requests to avoid recursive or misleading API traffic metrics.
 		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/metrics" {
-			mux.ServeHTTP(w, r)
+			next.ServeHTTP(w, r)
 			return
 		}
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 		_, pattern := mux.Handler(r)
-		mux.ServeHTTP(rec, r)
+		next.ServeHTTP(rec, r)
 		reg.RecordHTTPRequest(r.Method, routeLabel(pattern), rec.status, time.Since(start))
 	})
 }

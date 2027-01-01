@@ -34,6 +34,47 @@ For isolated processes, use `go run ./services/api`, `go run ./services/worker`,
 
 Run `make help`. `make check` runs backend format, test, and vet checks. `make build` compiles API, worker, and migration binaries into `bin/`. `make frontend-check` runs ESLint, TypeScript, and a production build (`make frontend-format-check` runs Prettier). `make compose-config` validates Compose syntax. `make migrate-down` rolls back only the latest migration and requires its down file.
 
+## Production container images
+
+The repository provides a shared multi-stage [Dockerfile](../../Dockerfile) using Go `1.26.8` (matching `go.mod`) and `gcr.io/distroless/static-debian12:nonroot` runtime images with three targets: `api`, `worker`, and `migrate`.
+
+Build all three images from the repository root:
+
+```sh
+docker build --target api -t accordrail-api:local .
+docker build --target worker -t accordrail-worker:local .
+docker build --target migrate -t accordrail-migrate:local .
+```
+
+Run against the local Compose PostgreSQL instance (replace credentials with your `.env` values):
+
+```sh
+# Apply migrations (the migrate binary embeds SQL files from migrations/).
+docker run --rm --network host --read-only \
+  -e DATABASE_URL="postgres://accordrail:accordrail-local-only@localhost:5432/accordrail?sslmode=disable" \
+  accordrail-migrate:local up
+
+# Start the API server.
+docker run --rm --network host --read-only \
+  -e DATABASE_URL="postgres://accordrail:accordrail-local-only@localhost:5432/accordrail?sslmode=disable" \
+  -e HTTP_ADDR=":8080" \
+  -e LOG_LEVEL="info" \
+  accordrail-api:local
+
+# Start the worker.
+docker run --rm --network host --read-only \
+  -e DATABASE_URL="postgres://accordrail:accordrail-local-only@localhost:5432/accordrail?sslmode=disable" \
+  -e LOG_LEVEL="info" \
+  accordrail-worker:local
+```
+
+Runtime expectations:
+- **Non-root:** Images run as `nonroot:nonroot` (UID/GID `65532`).
+- **TLS:** Distroless includes system CA certificates for outbound TLS.
+- **Read-only root filesystem:** All three Go binaries run cleanly with `--read-only` (no local scratch files are required). If a future processor needs temporary files, mount `--tmpfs /tmp` explicitly.
+- **No `.env` loading:** Pass required environment variables (`DATABASE_URL`, optional `HTTP_ADDR`, `LOG_LEVEL`, `ACCORDRAIL_ENV`) explicitly; `.env` files are excluded from the build context via `.dockerignore`.
+- **Keep local dev unchanged:** Continue using `make dev` for hot-loop local development.
+
 ## Current boundaries
 
 The repository has no authentication, commercial API routes, business tables, object upload flow, or outbox processor yet. MinIO is available for later evidence work; the app does not currently use it. The first migration records only the migration foundation marker.
