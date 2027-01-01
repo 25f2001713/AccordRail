@@ -55,11 +55,11 @@ frontend-build: ## Build the web app for production
 
 frontend-check: frontend-lint frontend-typecheck frontend-build ## Run frontend lint, type, and production build checks
 
-db-up: ## Start local PostgreSQL and MinIO
-	docker compose up -d postgres minio
+db-up: ## Start local PostgreSQL and MinIO (creates the evidence bucket)
+	docker compose up -d postgres minio minio-init
 
 db-down: ## Stop local PostgreSQL and MinIO (keeps volumes)
-	docker compose stop postgres minio
+	docker compose stop postgres minio minio-init
 
 migrate-up: ## Apply pending SQL migrations to DATABASE_URL
 	go run ./services/migrate up
