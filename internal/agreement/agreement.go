@@ -73,6 +73,46 @@ func NewAgreement(id, buyerOrganizationID, supplierOrganizationID string, initia
 	}, nil
 }
 
+// Rehydrate reconstructs a validated Agreement aggregate from persisted storage
+// without introducing persistence dependencies into this domain package.
+func Rehydrate(
+	id, buyerOrganizationID, supplierOrganizationID string,
+	status AgreementStatus,
+	versionInputs []VersionInput,
+) (*Agreement, error) {
+	id = strings.TrimSpace(id)
+	buyerOrganizationID = strings.TrimSpace(buyerOrganizationID)
+	supplierOrganizationID = strings.TrimSpace(supplierOrganizationID)
+	if id == "" {
+		return nil, fmt.Errorf("%w: ID is required", ErrInvalidAgreement)
+	}
+	if buyerOrganizationID == "" || supplierOrganizationID == "" || buyerOrganizationID == supplierOrganizationID {
+		return nil, ErrInvalidParties
+	}
+	if !validStatus(status) {
+		return nil, fmt.Errorf("%w: invalid status %q", ErrInvalidAgreement, status)
+	}
+	if len(versionInputs) == 0 {
+		return nil, fmt.Errorf("%w: at least one version is required", ErrInvalidVersion)
+	}
+
+	versions := make([]AgreementVersion, len(versionInputs))
+	for i, input := range versionInputs {
+		version, err := newAgreementVersion(int64(i+1), input)
+		if err != nil {
+			return nil, err
+		}
+		versions[i] = version
+	}
+	return &Agreement{
+		id:                     id,
+		buyerOrganizationID:    buyerOrganizationID,
+		supplierOrganizationID: supplierOrganizationID,
+		status:                 status,
+		versions:               versions,
+	}, nil
+}
+
 // ID returns the agreement identifier.
 func (a *Agreement) ID() string {
 	if a == nil {
