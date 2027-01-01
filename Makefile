@@ -5,7 +5,7 @@ GO_FILES := $(shell find services internal migrations -type f -name '*.go' -prin
 DATABASE_URL ?= postgres://accordrail:accordrail-local-only@localhost:5432/accordrail?sslmode=disable
 export DATABASE_URL
 
-.PHONY: help dev build test gofmt gofmt-check vet lint check frontend-install frontend-dev frontend-lint frontend-typecheck frontend-format-check frontend-build frontend-check db-up db-down migrate-up migrate-down compose-config
+.PHONY: help dev build test gofmt gofmt-check vet lint check frontend-install frontend-dev frontend-lint frontend-typecheck frontend-format-check frontend-build frontend-check db-up db-down migrate-up migrate-down compose-config shellcheck
 
 help: ## Show available developer commands
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "\033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -69,3 +69,6 @@ migrate-down: ## Roll back the latest SQL migration
 
 compose-config: ## Validate and print the resolved Compose configuration
 	docker compose config -q
+
+shellcheck: ## Lint shell scripts (requires ShellCheck)
+	shellcheck scripts/dev.sh
