@@ -7,14 +7,20 @@ import (
 	"strings"
 )
 
-// Reconcile applies the rule set named by in.RuleSetVersion.
+// ruleSetV1 is the released behaviour of RuleSetV1. Do not change its results:
+// a change to the rules is a new RuleSet.
+type ruleSetV1 struct{}
+
+func (ruleSetV1) Version() string { return RuleSetV1 }
+
+// Reconcile applies the v1 rules.
 //
 // Input that cannot be evaluated returns an error and no run. A contract and an
 // invoice in different currencies is a finding, not an error: the run records a
 // currency_mismatch and skips the rules that would compare amounts across the
 // two currencies. An invoice whose own amounts use different currencies is
 // rejected with ErrCurrencyMismatch.
-func Reconcile(in ReconciliationInput) (ReconciliationRun, error) {
+func (ruleSetV1) Reconcile(in ReconciliationInput) (ReconciliationRun, error) {
 	if err := validate(in); err != nil {
 		return ReconciliationRun{}, err
 	}
@@ -134,9 +140,6 @@ func statusFor(found []Discrepancy) Status {
 }
 
 func validate(in ReconciliationInput) error {
-	if in.RuleSetVersion != RuleSetV1 {
-		return fmt.Errorf("%w: %q", ErrUnknownRuleSet, in.RuleSetVersion)
-	}
 	for _, field := range []struct{ name, value string }{
 		{"transaction ID", in.TransactionID},
 		{"agreement version ID", in.AgreementVersionID},
