@@ -50,6 +50,15 @@ jobs:
         with:
           node-version: 20
       - run: npm ci
+      - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+
+  checks:
+    name: Compose and shell script checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: make compose-config
+      - run: make shellcheck
