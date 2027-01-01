@@ -10,6 +10,7 @@ import (
 	"github.com/Raizeo/AccordRail/internal/platform/config"
 	"github.com/Raizeo/AccordRail/internal/platform/database"
 	"github.com/Raizeo/AccordRail/internal/platform/logging"
+	"github.com/Raizeo/AccordRail/internal/workflow/outbox"
 )
 
 func main() {
@@ -33,10 +34,22 @@ func run() error {
 	}
 	defer pool.Close()
 
-	// No job or outbox schema exists yet. Keep the process lifecycle ready without
-	// claiming or fabricating business work until a durable processor is specified.
-	logger.Info("worker started; no durable processors are configured", "environment", cfg.Environment)
-	<-ctx.Done()
+	store := outbox.NewStore(pool)
+	registry := outbox.NewRegistry()
+	workerCfg := outbox.DefaultConfig()
+	worker, err := outbox.NewWorker(store, registry, logger, workerCfg)
+	if err != nil {
+		return err
+	}
+
+	logger.Info("worker started",
+		"environment", cfg.Environment,
+		"worker_id", workerCfg.WorkerID,
+		"registered_handlers", registry.Len(),
+	)
+	if err := worker.Run(ctx); err != nil {
+		return err
+	}
 	logger.Info("worker shut down")
 	return nil
 }

@@ -13,11 +13,28 @@ jobs:
   backend:
     name: Backend verification
     runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgres://accordrail:accordrail-ci-only@localhost:5432/accordrail?sslmode=disable
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: accordrail
+          POSTGRES_USER: accordrail
+          POSTGRES_PASSWORD: accordrail-ci-only
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U accordrail -d accordrail"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - run: make migrate-up
       - run: make check
       - run: make build
 
