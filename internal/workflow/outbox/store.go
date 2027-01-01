@@ -216,7 +216,7 @@ func sweepExhaustedTx(ctx context.Context, tx pgx.Tx, leaseCutoff time.Time, lim
 			WHERE status = 'processing'
 			  AND locked_at <= $1
 			  AND attempts >= max_attempts
-			ORDER BY locked_at ASC, created_at ASC
+			ORDER BY locked_at ASC, created_at ASC, id ASC
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
@@ -238,7 +238,12 @@ func sweepExhaustedTx(ctx context.Context, tx pgx.Tx, leaseCutoff time.Time, lim
 
 // ClaimBatch executes a bounded dead-letter sweep, reclaims expired processing
 // leases with remaining attempts, and fills the remaining batch capacity with
-// due pending/failed events. All lease timestamps and cutoffs use PostgreSQL's
+// due pending/failed events. It preserves concurrency across independent
+// aggregates while preventing a later event from being claimed or reclaimed
+// when an earlier nonterminal event (pending, failed, or processing, including
+// not-yet-due rows) exists by (created_at, id) within the same
+// (aggregate_type, aggregate_id, organization_id) stream using null-safe
+// organization_id matching. All lease timestamps and cutoffs use PostgreSQL's
 // transaction clock (now()) so multiple workers share a single time source.
 // The claiming transaction is committed before return so handlers never execute
 // while holding database locks.
@@ -269,7 +274,7 @@ func (s *Store) ClaimBatch(ctx context.Context, workerID string, leaseDuration t
 			WHERE status = 'processing'
 			  AND locked_at <= now() - make_interval(secs => $1::double precision)
 			  AND attempts >= max_attempts
-			ORDER BY locked_at ASC, created_at ASC
+			ORDER BY locked_at ASC, created_at ASC, id ASC
 			LIMIT $2
 			FOR UPDATE SKIP LOCKED
 		)
@@ -289,14 +294,23 @@ func (s *Store) ClaimBatch(ctx context.Context, workerID string, leaseDuration t
 	// 2. Reclaim expired processing leases that still have attempts remaining.
 	const reclaimSQL = `
 		WITH candidates AS (
-			SELECT id
-			FROM outbox_events
-			WHERE status = 'processing'
-			  AND locked_at <= now() - make_interval(secs => $1::double precision)
-			  AND attempts < max_attempts
-			ORDER BY locked_at ASC, created_at ASC
+			SELECT e.id
+			FROM outbox_events AS e
+			WHERE e.status = 'processing'
+			  AND e.locked_at <= now() - make_interval(secs => $1::double precision)
+			  AND e.attempts < e.max_attempts
+			  AND NOT EXISTS (
+				SELECT 1
+				FROM outbox_events AS earlier
+				WHERE earlier.aggregate_type = e.aggregate_type
+				  AND earlier.aggregate_id = e.aggregate_id
+				  AND earlier.organization_id IS NOT DISTINCT FROM e.organization_id
+				  AND earlier.status IN ('pending', 'failed', 'processing')
+				  AND (earlier.created_at, earlier.id) < (e.created_at, e.id)
+			  )
+			ORDER BY e.locked_at ASC, e.created_at ASC, e.id ASC
 			LIMIT $2
-			FOR UPDATE SKIP LOCKED
+			FOR UPDATE OF e SKIP LOCKED
 		)
 		UPDATE outbox_events AS e
 		SET
@@ -322,14 +336,23 @@ func (s *Store) ClaimBatch(ctx context.Context, workerID string, leaseDuration t
 	if remaining > 0 {
 		const claimDueSQL = `
 			WITH candidates AS (
-				SELECT id
-				FROM outbox_events
-				WHERE status IN ('pending', 'failed')
-				  AND next_attempt_at <= now()
-				  AND attempts < max_attempts
-				ORDER BY next_attempt_at ASC, created_at ASC
+				SELECT e.id
+				FROM outbox_events AS e
+				WHERE e.status IN ('pending', 'failed')
+				  AND e.next_attempt_at <= now()
+				  AND e.attempts < e.max_attempts
+				  AND NOT EXISTS (
+					SELECT 1
+					FROM outbox_events AS earlier
+					WHERE earlier.aggregate_type = e.aggregate_type
+					  AND earlier.aggregate_id = e.aggregate_id
+					  AND earlier.organization_id IS NOT DISTINCT FROM e.organization_id
+					  AND earlier.status IN ('pending', 'failed', 'processing')
+					  AND (earlier.created_at, earlier.id) < (e.created_at, e.id)
+				  )
+				ORDER BY e.next_attempt_at ASC, e.created_at ASC, e.id ASC
 				LIMIT $1
-				FOR UPDATE SKIP LOCKED
+				FOR UPDATE OF e SKIP LOCKED
 			)
 			UPDATE outbox_events AS e
 			SET
