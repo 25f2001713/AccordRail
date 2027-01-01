@@ -10,6 +10,7 @@ package reconciliation
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/Raizeo/AccordRail/internal/platform/money"
@@ -100,4 +101,19 @@ var (
 	ErrCurrencyMismatch = money.ErrCurrencyMismatch
 	ErrOverflow         = money.ErrOverflow
 	ErrUnknownRuleSet   = errors.New("reconciliation: unknown rule set version")
+
+	ErrInvalidRuleSetVersion = errors.New("reconciliation: invalid rule set version")
+	ErrDuplicateRuleSet      = errors.New("reconciliation: rule set version registered twice")
 )
+
+// UnknownRuleSetError reports the version that is not registered. It matches
+// ErrUnknownRuleSet with errors.Is.
+type UnknownRuleSetError struct {
+	Version string
+}
+
+func (e *UnknownRuleSetError) Error() string {
+	return fmt.Sprintf("%v: %q", ErrUnknownRuleSet, e.Version)
+}
+
+func (e *UnknownRuleSetError) Unwrap() error { return ErrUnknownRuleSet }
