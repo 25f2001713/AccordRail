@@ -257,6 +257,8 @@ Contributions are welcome! Read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code
 3. Comment on an unassigned issue to share your plan and request assignment before coding.
 4. Fork the repo, create a short-lived branch, run the required checks, and submit a PR using the template.
 
+New to the codebase? Start with the [codebase walkthrough](docs/development/codebase-walkthrough.md) and the [glossary](docs/development/glossary.md).
+
 For security vulnerabilities, **never** open a public issue — see [SECURITY.md](SECURITY.md).
 
 ---

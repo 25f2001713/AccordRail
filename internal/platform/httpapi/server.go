@@ -3,8 +3,11 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/Raizeo/AccordRail/internal/platform/metrics"
 )
 
 // Pinger checks readiness of an underlying dependency such as PostgreSQL.
@@ -12,8 +15,27 @@ type Pinger interface {
 	Ping(context.Context) error
 }
 
-// NewServer builds the initial operational API surface.
+// Options configures optional API server capabilities.
+type Options struct {
+	MetricsEnabled bool
+	Metrics        *metrics.Registry
+}
+
+// NewServer builds the initial operational API surface without optional metrics.
 func NewServer(pool Pinger) *http.Server {
+	return NewServerWithOptions(pool, Options{})
+}
+
+// NewServerWithOptions builds the operational API surface with optional metrics instrumentation.
+func NewServerWithOptions(pool Pinger, opts Options) *http.Server {
+	return newServerWithOptions(pool, slog.Default(), opts)
+}
+
+func newServer(pool Pinger, logger *slog.Logger) *http.Server {
+	return newServerWithOptions(pool, logger, Options{})
+}
+
+func newServerWithOptions(pool Pinger, logger *slog.Logger, opts Options) *http.Server {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
@@ -31,7 +53,75 @@ func NewServer(pool Pinger) *http.Server {
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ready"})
 	})
-	return &http.Server{Addr: "", Handler: requestID(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second}
+
+	var inner http.Handler = interceptMuxErrors(mux)
+	if opts.MetricsEnabled && opts.Metrics != nil {
+		mux.Handle("GET /metrics", opts.Metrics.Handler())
+		inner = observeHTTP(opts.Metrics, mux, inner)
+	}
+
+	handler := securityHeaders(recoverPanic(logger)(requestID(inner)))
+	return &http.Server{
+		Addr:              "",
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	if !sr.wroteHeader {
+		sr.status = code
+		sr.wroteHeader = true
+	}
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+func (sr *statusRecorder) Write(b []byte) (int, error) {
+	if !sr.wroteHeader {
+		sr.status = http.StatusOK
+		sr.wroteHeader = true
+	}
+	return sr.ResponseWriter.Write(b)
+}
+
+// Unwrap exposes the underlying ResponseWriter to http.ResponseController.
+func (sr *statusRecorder) Unwrap() http.ResponseWriter {
+	return sr.ResponseWriter
+}
+
+func observeHTTP(reg *metrics.Registry, mux *http.ServeMux, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Skip recording GET/HEAD scrape requests to avoid recursive or misleading API traffic metrics.
+		if (r.Method == http.MethodGet || r.Method == http.MethodHead) && r.URL.Path == "/metrics" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		_, pattern := mux.Handler(r)
+		next.ServeHTTP(rec, r)
+		reg.RecordHTTPRequest(r.Method, routeLabel(pattern), rec.status, time.Since(start))
+	})
+}
+
+func routeLabel(pattern string) string {
+	switch pattern {
+	case "GET /healthz":
+		return "/healthz"
+	case "GET /readyz":
+		return "/readyz"
+	default:
+		return metrics.RouteUnmatched
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
