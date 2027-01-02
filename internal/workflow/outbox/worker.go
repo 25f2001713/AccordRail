@@ -105,15 +105,20 @@ func (noopMetrics) RecordOutboxOutcome(string, time.Duration) {}
 
 // Config configures the outbox worker claim loop.
 type Config struct {
-	WorkerID       string
-	BatchSize      int
-	MaxConcurrency int
-	PollInterval   time.Duration
-	LeaseDuration  time.Duration
-	HandlerTimeout time.Duration
-	ShutdownGrace  time.Duration
-	Retry          RetryPolicy
-	Metrics        MetricsRecorder
+WorkerID            string
+BatchSize           int
+MaxConcurrency      int
+PollInterval        time.Duration
+LeaseDuration       time.Duration
+HandlerTimeout      time.Duration
+ShutdownGrace       time.Duration
+Retry               RetryPolicy
+Metrics             MetricsRecorder
+NotifyEnabled       bool
+NotifyChannel       string
+NotifyReconnectBase time.Duration
+NotifyReconnectMax  time.Duration
+}
 }
 
 // DefaultConfig returns safe default worker timings.
@@ -123,14 +128,18 @@ func DefaultConfig() Config {
 		host = "worker"
 	}
 	return Config{
-		WorkerID:       fmt.Sprintf("%s-%d", host, os.Getpid()),
-		BatchSize:      16,
-		MaxConcurrency: 16,
-		PollInterval:   1 * time.Second,
-		LeaseDuration:  30 * time.Second,
-		HandlerTimeout: 20 * time.Second,
-		ShutdownGrace:  15 * time.Second,
-		Retry:          DefaultRetryPolicy(),
+		WorkerID:            fmt.Sprintf("%s-%d", host, os.Getpid()),
+		BatchSize:           16,
+		MaxConcurrency:      16,
+		PollInterval:        1 * time.Second,
+		LeaseDuration:       30 * time.Second,
+		HandlerTimeout:      20 * time.Second,
+		ShutdownGrace:       15 * time.Second,
+		Retry:               DefaultRetryPolicy(),
+		NotifyEnabled:       false,
+		NotifyChannel:       DefaultNotifyChannel,
+		NotifyReconnectBase: defaultNotifyReconnectBase,
+		NotifyReconnectMax:  defaultNotifyReconnectMax,
 	}
 }
 
@@ -142,11 +151,12 @@ type eventStore interface {
 
 // Worker claims, dispatches, and acknowledges outbox events.
 type Worker struct {
-	store    eventStore
-	registry *Registry
-	logger   *slog.Logger
-	metrics  MetricsRecorder
-	cfg      Config
+store         eventStore
+registry      *Registry
+logger        *slog.Logger
+metrics       MetricsRecorder
+cfg           Config
+notifyConnect notifyConnector
 }
 
 // NewWorker validates configuration and constructs a Worker.
@@ -154,10 +164,21 @@ func NewWorker(store *Store, registry *Registry, logger *slog.Logger, cfg Config
 	if store == nil {
 		return nil, errors.New("outbox store is required")
 	}
-	return newWorker(store, registry, logger, cfg)
+	var connect notifyConnector
+	if cfg.NotifyEnabled {
+		if store.pool == nil {
+			return nil, errors.New("outbox store pool is required when notify is enabled")
+		}
+		connect = newPoolNotifyConnector(store.pool)
+	}
+	return newWorkerWithNotify(store, registry, logger, cfg, connect)
 }
 
 func newWorker(store eventStore, registry *Registry, logger *slog.Logger, cfg Config) (*Worker, error) {
+	return newWorkerWithNotify(store, registry, logger, cfg, nil)
+}
+
+func newWorkerWithNotify(store eventStore, registry *Registry, logger *slog.Logger, cfg Config, connect notifyConnector) (*Worker, error) {
 	if store == nil {
 		return nil, errors.New("outbox store is required")
 	}
@@ -196,13 +217,34 @@ func newWorker(store eventStore, registry *Registry, logger *slog.Logger, cfg Co
 		return nil, errors.New("shutdown grace must be positive and strictly less than lease duration")
 	}
 	cfg.Retry = cfg.Retry.normalized()
+	if cfg.NotifyEnabled {
+		if cfg.NotifyChannel == "" {
+			cfg.NotifyChannel = DefaultNotifyChannel
+		}
+		if err := validateNotifyChannel(cfg.NotifyChannel); err != nil {
+			return nil, err
+		}
+		if cfg.NotifyReconnectBase <= 0 {
+			cfg.NotifyReconnectBase = defaultNotifyReconnectBase
+		}
+		if cfg.NotifyReconnectMax <= 0 {
+			cfg.NotifyReconnectMax = defaultNotifyReconnectMax
+		}
+		if cfg.NotifyReconnectMax < cfg.NotifyReconnectBase {
+			cfg.NotifyReconnectMax = cfg.NotifyReconnectBase
+		}
+		if connect == nil {
+			return nil, errors.New("outbox notify connector is required when notify is enabled")
+		}
+	}
 
 	return &Worker{
-		store:    store,
-		registry: registry,
-		logger:   logger,
-		metrics:  metricsRecorder,
-		cfg:      cfg,
+<store:         store,
+registry:      registry,
+logger:        logger,
+metrics:       metricsRecorder,
+cfg:           cfg,
+notifyConnect: connect,
 	}, nil
 }
 
@@ -255,6 +297,32 @@ func (w *Worker) Run(ctx context.Context) error {
 	ticker := time.NewTicker(w.cfg.PollInterval)
 	defer ticker.Stop()
 
+	var wakeup <-chan struct{}
+	if w.cfg.NotifyEnabled && w.notifyConnect != nil {
+		wakeupCh := make(chan struct{}, 1)
+		wakeup = wakeupCh
+		listenerCtx, cancelListener := context.WithCancel(ctx)
+		var listenerWG sync.WaitGroup
+		listenerWG.Add(1)
+		go func() {
+			defer listenerWG.Done()
+			runNotifyListener(
+				listenerCtx,
+				w.notifyConnect,
+				w.cfg.NotifyChannel,
+				w.cfg.NotifyReconnectBase,
+				w.cfg.NotifyReconnectMax,
+				w.cfg.WorkerID,
+				w.logger,
+				wakeupCh,
+			)
+		}()
+		defer func() {
+			cancelListener()
+			listenerWG.Wait()
+		}()
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
@@ -304,10 +372,8 @@ func (w *Worker) Run(ctx context.Context) error {
 		w.metrics.AddOutboxClaimed(len(events))
 
 		if len(events) == 0 {
-			select {
-			case <-ctx.Done():
+			if !waitForWakeup(ctx, ticker.C, wakeup) {
 				return nil
-			case <-ticker.C:
 			}
 			continue
 		}

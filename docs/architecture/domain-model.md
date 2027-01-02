@@ -595,6 +595,15 @@ To introduce a new version:
 
 A fix that changes any result of a released version is also a new version.
 
+### 10.6 Tax Rounding, Discounts, and Adjustments (`v2-tax-adjustments`)
+
+`internal/reconciliation/adjustments.go` adds a pure, float-free financial rules entry point (`ReconcileAdjustments`) without altering `RuleSetV1`:
+
+- Exact rates use rational `Numerator / Denominator` values (including `BasisPoints`) evaluated with `math/big` and explicit `RoundingMode` (`half_even`, `half_up`, `half_down`).
+- Discounts declare fixed vs rational-rate kind and explicit `before_tax` vs `after_tax` ordering.
+- Credit and debit memos require unique adjustment IDs, matching currency, a reason code, and an invoice reference; unknown invoice references produce `unmatched_adjustment_reference` and are not applied to net payable.
+- `net_payable = subtotal - discount + tax - credits + debits` is computed with exact arbitrary-precision integers and checked for `int64` overflow, with default tolerance `0`.
+
 ## 11. Dispute Domain
 
 ### 11.1 Dispute
