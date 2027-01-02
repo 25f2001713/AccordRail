@@ -77,20 +77,48 @@ func (r *Registry) Len() int {
 	return len(r.handlers)
 }
 
+// MetricsRecorder records bounded-cardinality operational metrics for the outbox worker.
+// Implementations must be safe for concurrent use.
+type MetricsRecorder interface {
+	AddOutboxClaimed(n int)
+	IncOutboxClaimErrors()
+	IncOutboxInFlight()
+	DecOutboxInFlight()
+	RecordOutboxOutcome(outcome string, duration time.Duration)
+}
+
+const (
+	metricOutcomeSucceeded  = "succeeded"
+	metricOutcomeFailed     = "failed"
+	metricOutcomeDeadLetter = "dead_letter"
+	metricOutcomeLeaseLost  = "lease_lost"
+	metricOutcomeStoreError = "store_error"
+)
+
+type noopMetrics struct{}
+
+func (noopMetrics) AddOutboxClaimed(int)                      {}
+func (noopMetrics) IncOutboxClaimErrors()                     {}
+func (noopMetrics) IncOutboxInFlight()                        {}
+func (noopMetrics) DecOutboxInFlight()                        {}
+func (noopMetrics) RecordOutboxOutcome(string, time.Duration) {}
+
 // Config configures the outbox worker claim loop.
 type Config struct {
-	WorkerID            string
-	BatchSize           int
-	MaxConcurrency      int
-	PollInterval        time.Duration
-	LeaseDuration       time.Duration
-	HandlerTimeout      time.Duration
-	ShutdownGrace       time.Duration
-	Retry               RetryPolicy
-	NotifyEnabled       bool
-	NotifyChannel       string
-	NotifyReconnectBase time.Duration
-	NotifyReconnectMax  time.Duration
+WorkerID            string
+BatchSize           int
+MaxConcurrency      int
+PollInterval        time.Duration
+LeaseDuration       time.Duration
+HandlerTimeout      time.Duration
+ShutdownGrace       time.Duration
+Retry               RetryPolicy
+Metrics             MetricsRecorder
+NotifyEnabled       bool
+NotifyChannel       string
+NotifyReconnectBase time.Duration
+NotifyReconnectMax  time.Duration
+}
 }
 
 // DefaultConfig returns safe default worker timings.
@@ -123,11 +151,12 @@ type eventStore interface {
 
 // Worker claims, dispatches, and acknowledges outbox events.
 type Worker struct {
-	store         eventStore
-	registry      *Registry
-	logger        *slog.Logger
-	cfg           Config
-	notifyConnect notifyConnector
+store         eventStore
+registry      *Registry
+logger        *slog.Logger
+metrics       MetricsRecorder
+cfg           Config
+notifyConnect notifyConnector
 }
 
 // NewWorker validates configuration and constructs a Worker.
@@ -158,6 +187,10 @@ func newWorkerWithNotify(store eventStore, registry *Registry, logger *slog.Logg
 	}
 	if logger == nil {
 		logger = slog.Default()
+	}
+	metricsRecorder := cfg.Metrics
+	if metricsRecorder == nil {
+		metricsRecorder = noopMetrics{}
 	}
 	if strings.TrimSpace(cfg.WorkerID) == "" {
 		return nil, errors.New("worker ID is required")
@@ -206,11 +239,12 @@ func newWorkerWithNotify(store eventStore, registry *Registry, logger *slog.Logg
 	}
 
 	return &Worker{
-		store:         store,
-		registry:      registry,
-		logger:        logger,
-		cfg:           cfg,
-		notifyConnect: connect,
+<store:         store,
+registry:      registry,
+logger:        logger,
+metrics:       metricsRecorder,
+cfg:           cfg,
+notifyConnect: connect,
 	}, nil
 }
 
@@ -328,12 +362,14 @@ func (w *Worker) Run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil
 			}
+			w.metrics.IncOutboxClaimErrors()
 			w.logger.Error("outbox claim failed", "worker_id", w.cfg.WorkerID, "error", err)
 			if !sleepContext(ctx, w.cfg.PollInterval) {
 				return nil
 			}
 			continue
 		}
+		w.metrics.AddOutboxClaimed(len(events))
 
 		if len(events) == 0 {
 			if !waitForWakeup(ctx, ticker.C, wakeup) {
@@ -357,6 +393,10 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) processOne(baseCtx context.Context, event Event) {
+	start := time.Now()
+	w.metrics.IncOutboxInFlight()
+	defer w.metrics.DecOutboxInFlight()
+
 	handler, ok := w.registry.Lookup(event.EventType)
 	var handleErr error
 	if !ok {
@@ -374,11 +414,15 @@ func (w *Worker) processOne(baseCtx context.Context, event Event) {
 	if handleErr == nil {
 		if err := w.store.Ack(ackCtx, event); err != nil {
 			if errors.Is(err, ErrLeaseLost) {
+				w.metrics.RecordOutboxOutcome(metricOutcomeLeaseLost, time.Since(start))
 				w.logger.Warn("outbox ack skipped; lease lost", "event_id", event.ID, "worker_id", w.cfg.WorkerID, "attempts", event.Attempts)
 				return
 			}
+			w.metrics.RecordOutboxOutcome(metricOutcomeStoreError, time.Since(start))
 			w.logger.Error("outbox ack failed", "event_id", event.ID, "worker_id", w.cfg.WorkerID, "error", err)
+			return
 		}
+		w.metrics.RecordOutboxOutcome(metricOutcomeSucceeded, time.Since(start))
 		return
 	}
 
@@ -386,12 +430,20 @@ func (w *Worker) processOne(baseCtx context.Context, event Event) {
 	status, err := w.store.Fail(ackCtx, event, handleErr, nextAttemptAt)
 	if err != nil {
 		if errors.Is(err, ErrLeaseLost) {
+			w.metrics.RecordOutboxOutcome(metricOutcomeLeaseLost, time.Since(start))
 			w.logger.Warn("outbox fail update skipped; lease lost", "event_id", event.ID, "worker_id", w.cfg.WorkerID, "attempts", event.Attempts)
 			return
 		}
+		w.metrics.RecordOutboxOutcome(metricOutcomeStoreError, time.Since(start))
 		w.logger.Error("outbox fail update failed", "event_id", event.ID, "worker_id", w.cfg.WorkerID, "error", err)
 		return
 	}
+
+	outcome := metricOutcomeFailed
+	if status == StatusDeadLetter {
+		outcome = metricOutcomeDeadLetter
+	}
+	w.metrics.RecordOutboxOutcome(outcome, time.Since(start))
 
 	w.logger.Warn("outbox event failed",
 		"event_id", event.ID,
