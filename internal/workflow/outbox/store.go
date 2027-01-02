@@ -189,6 +189,10 @@ func (s *Store) Enqueue(ctx context.Context, tx pgx.Tx, event NewEvent) (string,
 // SweepExhausted moves up to limit expired processing leases whose attempts
 // have reached max_attempts into dead_letter.
 func (s *Store) SweepExhausted(ctx context.Context, leaseCutoff time.Time, limit int) (int64, error) {
+	return s.sweepExhausted(ctx, leaseCutoff, limit, nil)
+}
+
+func (s *Store) sweepExhausted(ctx context.Context, leaseCutoff time.Time, limit int, beforeCommit func() error) (int64, error) {
 	if limit <= 0 {
 		return 0, nil
 	}
@@ -201,6 +205,11 @@ func (s *Store) SweepExhausted(ctx context.Context, leaseCutoff time.Time, limit
 	count, err := sweepExhaustedTx(ctx, tx, leaseCutoff, limit)
 	if err != nil {
 		return 0, err
+	}
+	if beforeCommit != nil {
+		if err := beforeCommit(); err != nil {
+			return 0, err
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, fmt.Errorf("commit exhausted outbox sweep: %w", err)
@@ -236,6 +245,14 @@ func sweepExhaustedTx(ctx context.Context, tx pgx.Tx, leaseCutoff time.Time, lim
 	return tag.RowsAffected(), nil
 }
 
+type claimStage int
+
+const (
+	claimAfterSweep claimStage = iota + 1
+	claimAfterReclaim
+	claimAfterDue
+)
+
 // ClaimBatch executes a bounded dead-letter sweep, reclaims expired processing
 // leases with remaining attempts, and fills the remaining batch capacity with
 // due pending/failed events. It preserves concurrency across independent
@@ -248,6 +265,10 @@ func sweepExhaustedTx(ctx context.Context, tx pgx.Tx, leaseCutoff time.Time, lim
 // The claiming transaction is committed before return so handlers never execute
 // while holding database locks.
 func (s *Store) ClaimBatch(ctx context.Context, workerID string, leaseDuration time.Duration, batchSize int) ([]Event, error) {
+	return s.claimBatch(ctx, workerID, leaseDuration, batchSize, nil)
+}
+
+func (s *Store) claimBatch(ctx context.Context, workerID string, leaseDuration time.Duration, batchSize int, hook func(claimStage) error) ([]Event, error) {
 	if strings.TrimSpace(workerID) == "" {
 		return nil, errors.New("workerID is required")
 	}
@@ -290,6 +311,11 @@ func (s *Store) ClaimBatch(ctx context.Context, workerID string, leaseDuration t
 	if _, err := tx.Exec(ctx, sweepSQL, leaseSeconds, batchSize); err != nil {
 		return nil, fmt.Errorf("sweep exhausted outbox events: %w", err)
 	}
+	if hook != nil {
+		if err := hook(claimAfterSweep); err != nil {
+			return nil, err
+		}
+	}
 
 	// 2. Reclaim expired processing leases that still have attempts remaining.
 	const reclaimSQL = `
@@ -329,6 +355,11 @@ func (s *Store) ClaimBatch(ctx context.Context, workerID string, leaseDuration t
 	claimed, err := scanEvents(tx.Query(ctx, reclaimSQL, leaseSeconds, batchSize, workerID))
 	if err != nil {
 		return nil, fmt.Errorf("reclaim stale outbox leases: %w", err)
+	}
+	if hook != nil {
+		if err := hook(claimAfterReclaim); err != nil {
+			return nil, err
+		}
 	}
 
 	// 3. Fill remaining batch with due pending/failed events.
@@ -372,6 +403,11 @@ func (s *Store) ClaimBatch(ctx context.Context, workerID string, leaseDuration t
 			return nil, fmt.Errorf("claim due outbox events: %w", err)
 		}
 		claimed = append(claimed, due...)
+		if hook != nil {
+			if err := hook(claimAfterDue); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if err := tx.Commit(ctx); err != nil {
